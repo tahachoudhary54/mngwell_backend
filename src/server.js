@@ -1,0 +1,42 @@
+import "dotenv/config";
+import express from "express";
+import cors from "cors";
+import { connectDb } from "./config/db.js";
+import authRoutes from "./routes/auth.js";
+import folderRoutes from "./routes/folders.js";
+import documentRoutes from "./routes/documents.js";
+import assistantRoutes from "./routes/assistant.js";
+import planRoutes from "./routes/plans.js";
+
+const app = express();
+const PORT = Number(process.env.PORT || 4000);
+const CORS_ORIGIN = process.env.CORS_ORIGIN || "http://localhost:3000";
+
+app.use(cors({ origin: CORS_ORIGIN, credentials: true }));
+app.use(express.json());
+
+app.get("/health", (_req, res) => {
+  res.json({ status: "ok", service: "mngwell_backend" });
+});
+
+app.use("/api/auth", authRoutes);
+app.use("/api/folders", folderRoutes);
+app.use("/api/documents", documentRoutes);
+app.use("/api/assistant", assistantRoutes);
+app.use("/api/plans", planRoutes);
+
+app.use((err, _req, res, _next) => {
+  console.error(err);
+  res.status(500).json({ error: "Unexpected server error." });
+});
+
+connectDb()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`MngWell Express backend listening on http://localhost:${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error("Failed to connect to MongoDB:", err.message);
+    process.exit(1);
+  });

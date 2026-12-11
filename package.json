@@ -1,0 +1,21 @@
+{
+  "name": "mngwell_backend",
+  "version": "1.0.0",
+  "description": "Express backend API for MngWell personal document, reminder, and renewal management.",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cloudinary": "^2.11.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "mongoose": "^9.13.4",
+    "multer": "^2.5.0"
+  }
+}

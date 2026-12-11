@@ -1,0 +1,46 @@
+import mongoose from "mongoose";
+
+const documentSchema = new mongoose.Schema(
+  {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true,
+    },
+    folderId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Folder",
+      required: true,
+      index: true,
+    },
+    title: { type: String, required: true, trim: true },
+    docType: { type: String, default: "Other" },
+    fileName: { type: String, default: null },
+    fileUrl: { type: String, default: null },
+    cloudinaryPublicId: { type: String, default: null },
+    cloudinaryResourceType: { type: String, default: null },
+    expiryDate: { type: String, default: null },
+    confirmed: { type: Boolean, default: false },
+    extractedFields: {
+      fullName: { type: String },
+      address: { type: String },
+      vehicleNumber: { type: String },
+      documentNumber: { type: String },
+      dateOfBirth: { type: String },
+      age: { type: Number },
+      customFields: [{ name: { type: String, trim: true }, value: { type: String } }],
+    },
+    reminders: {
+      days: { type: [Number], default: [30, 7, 2] },
+      email: { type: Boolean, default: true },
+      inApp: { type: Boolean, default: true },
+      whatsapp: { type: Boolean, default: false },
+    },
+    status: { type: String, enum: ["active", "archived"], default: "active" },
+  },
+  { timestamps: true }
+);
+
+export const Document =
+  mongoose.models.Document || mongoose.model("Document", documentSchema);
