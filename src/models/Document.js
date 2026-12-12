@@ -36,6 +36,7 @@ const documentSchema = new mongoose.Schema(
       email: { type: Boolean, default: true },
       inApp: { type: Boolean, default: true },
       whatsapp: { type: Boolean, default: false },
+      sentEmailKeys: { type: [String], default: [] },
     },
     status: { type: String, enum: ["active", "archived"], default: "active" },
   },

@@ -9,6 +9,7 @@ import {
   isCloudinaryConfigured,
   uploadBufferToCloudinary,
 } from "../config/cloudinary.js";
+import { dispatchDueReminderForDocument } from "../services/expiryReminders.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -198,6 +199,9 @@ router.patch("/:id/confirm", async (req, res, next) => {
     }
     doc.confirmed = true;
     await doc.save();
+    dispatchDueReminderForDocument(doc._id).catch((error) => {
+      console.error("Could not check reminder after document confirmation:", error.message);
+    });
 
     return res.json({ document: doc });
   } catch (err) {
@@ -233,6 +237,9 @@ router.patch("/:id/reminders", async (req, res, next) => {
     if (typeof inApp === "boolean") doc.reminders.inApp = inApp;
     if (typeof whatsapp === "boolean") doc.reminders.whatsapp = whatsapp;
     await doc.save();
+    dispatchDueReminderForDocument(doc._id).catch((error) => {
+      console.error("Could not check reminder after reminder settings changed:", error.message);
+    });
 
     return res.json({ document: doc });
   } catch (err) {

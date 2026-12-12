@@ -7,6 +7,7 @@ import folderRoutes from "./routes/folders.js";
 import documentRoutes from "./routes/documents.js";
 import assistantRoutes from "./routes/assistant.js";
 import planRoutes from "./routes/plans.js";
+import { startExpiryReminderScheduler } from "./services/expiryReminders.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
@@ -32,6 +33,7 @@ app.use((err, _req, res, _next) => {
 
 connectDb()
   .then(() => {
+    startExpiryReminderScheduler();
     app.listen(PORT, () => {
       console.log(`MngWell Express backend listening on http://localhost:${PORT}`);
     });
