@@ -7,8 +7,131 @@ import { isResendConfigured, sendInvoiceEmail } from "../config/email.js";
 import { PlanCatalog } from "../models/PlanCatalog.js";
 import { RenewalGuide } from "../models/RenewalGuide.js";
 import { AdminActivity } from "../models/AdminActivity.js";
+import crypto from "node:crypto";
+import { getRazorpayClient, isRazorpayConfigured } from "../config/razorpay.js";
 
 const router = Router();
+
+router.post("/create-order", requireAuth, async (req, res, next) => {
+  try {
+    if (!isRazorpayConfigured()) {
+      return res.status(503).json({ error: "Razorpay is not configured on the backend." });
+    }
+    const planId = String(req.body?.planId || "premium");
+    if (planId !== "premium") {
+      return res.status(400).json({ error: "Only the Premium Plan requires checkout." });
+    }
+    if (req.user.planId === "premium") {
+      return res.status(409).json({ error: "Your account is already on the Premium Plan." });
+    }
+
+    const catalog = await PlanCatalog.findOne({}).lean();
+    const plan = (catalog?.plans || PLANS)[planId];
+    if (!plan || plan.enabled === false) {
+      return res.status(400).json({ error: "The Premium Plan is not currently available." });
+    }
+    const price = Number(plan.price);
+    if (!Number.isFinite(price) || price <= 0) {
+      return res.status(400).json({ error: "Premium pricing has not been set. Ask an administrator to configure the plan price first." });
+    }
+    const amount = Math.round(price * 100);
+    if (amount < 100) {
+      return res.status(400).json({ error: "The minimum checkout amount is ₹1.00." });
+    }
+
+    const currency = String(plan.currency || "INR").toUpperCase();
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      return res.status(400).json({ error: "The Premium Plan currency is invalid." });
+    }
+    const normalizedPrice = amount / 100;
+    const receipt = `MW-${crypto.randomBytes(12).toString("hex")}`;
+    const client = getRazorpayClient();
+    const order = await client.orders.create({
+      amount,
+      currency,
+      receipt,
+      notes: { userId: String(req.user._id), planId },
+    });
+
+    const invoice = await Invoice.create({
+      userId: req.user._id,
+      planId,
+      invoiceNumber: receipt,
+      description: "MngWell Premium Plan",
+      service: "premium",
+      amount: normalizedPrice,
+      totalAmount: normalizedPrice,
+      currency,
+      paymentStatus: "pending",
+      deliveryStatus: "not_sent",
+      razorpayOrderId: order.id,
+    });
+
+    return res.status(201).json({
+      order_id: order.id,
+      amount: order.amount,
+      currency: order.currency,
+      key_id: process.env.RAZORPAY_KEY_ID,
+      invoice,
+    });
+  } catch (err) {
+    console.error("Razorpay order creation failed:", err.message);
+    return res.status(500).json({ error: "Could not create a Razorpay order. Please try again." });
+  }
+});
+
+router.post("/verify-payment", requireAuth, async (req, res, next) => {
+  try {
+    if (!isRazorpayConfigured()) {
+      return res.status(503).json({ error: "Razorpay is not configured on the backend." });
+    }
+    const { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature } = req.body || {};
+    if (![orderId, paymentId, signature].every((value) => typeof value === "string" && value.trim())) {
+      return res.status(400).json({ error: "Order ID, payment ID, and payment signature are required." });
+    }
+
+    const expected = crypto
+      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET)
+      .update(`${orderId}|${paymentId}`)
+      .digest("hex");
+    const expectedBuffer = Buffer.from(expected, "hex");
+    const receivedBuffer = Buffer.from(signature, "hex");
+    if (expectedBuffer.length !== receivedBuffer.length || !crypto.timingSafeEqual(expectedBuffer, receivedBuffer)) {
+      return res.status(400).json({ error: "Payment signature did not match." });
+    }
+
+    const invoice = await Invoice.findOne({ userId: req.user._id, razorpayOrderId: orderId });
+    if (!invoice) return res.status(404).json({ error: "Checkout order was not found for this account." });
+    if (invoice.paymentStatus === "confirmed" && invoice.razorpayPaymentId === paymentId) {
+      return res.json({ success: true, planId: invoice.planId, invoice });
+    }
+    if (invoice.paymentStatus !== "pending") {
+      return res.status(409).json({ error: "This order has already been processed." });
+    }
+
+    const payment = await getRazorpayClient().payments.fetch(paymentId);
+    const expectedAmount = Math.round(Number(invoice.totalAmount || invoice.amount) * 100);
+    if (payment.order_id !== orderId || payment.amount !== expectedAmount || payment.currency !== invoice.currency) {
+      return res.status(400).json({ error: "Payment details do not match the checkout order." });
+    }
+    if (payment.status !== "captured") {
+      return res.status(400).json({ error: "Payment has not been captured yet." });
+    }
+
+    invoice.paymentStatus = "confirmed";
+    invoice.status = "paid";
+    invoice.paymentReference = paymentId;
+    invoice.razorpayPaymentId = paymentId;
+    invoice.paidAt = new Date();
+    await invoice.save();
+    await User.updateOne({ _id: req.user._id }, { $set: { planId: invoice.planId } });
+
+    return res.json({ success: true, planId: invoice.planId, invoice });
+  } catch (err) {
+    console.error("Razorpay payment verification failed:", err.message);
+    return res.status(500).json({ error: "Could not verify the payment. Please contact support before retrying." });
+  }
+});
 
 router.get("/", async (_req, res, next) => {
   try {

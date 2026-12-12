@@ -20,6 +20,8 @@ const invoiceSchema = new mongoose.Schema(
     dueDate: { type: Date, default: null },
     status: { type: String, enum: ["draft", "sent", "paid", "overdue", "cancelled"], default: "draft", index: true },
     paymentReference: { type: String, trim: true, default: null },
+    razorpayOrderId: { type: String, trim: true, default: null, index: true },
+    razorpayPaymentId: { type: String, trim: true, default: null, index: true },
     paidAt: { type: Date, default: null },
     paymentStatus: {
       type: String,
