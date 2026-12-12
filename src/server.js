@@ -7,6 +7,9 @@ import folderRoutes from "./routes/folders.js";
 import documentRoutes from "./routes/documents.js";
 import assistantRoutes from "./routes/assistant.js";
 import planRoutes from "./routes/plans.js";
+import adminRoutes from "./routes/admin.js";
+import supportRoutes from "./routes/support.js";
+import notificationRoutes from "./routes/notifications.js";
 import { startExpiryReminderScheduler } from "./services/expiryReminders.js";
 
 const app = express();
@@ -25,6 +28,9 @@ app.use("/api/folders", folderRoutes);
 app.use("/api/documents", documentRoutes);
 app.use("/api/assistant", assistantRoutes);
 app.use("/api/plans", planRoutes);
+app.use("/api/admin", adminRoutes);
+app.use("/api/support", supportRoutes);
+app.use("/api/notifications", notificationRoutes);
 
 app.use((err, _req, res, _next) => {
   console.error(err);

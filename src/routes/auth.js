@@ -1,13 +1,43 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
+import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import { User } from "../models/User.js";
 import { Folder } from "../models/Folder.js";
 import { Document } from "../models/Document.js";
 import { Invoice } from "../models/Invoice.js";
+import { AdminActivity } from "../models/AdminActivity.js";
 import { requireAuth, signToken } from "../middleware/auth.js";
 import { TERMS_EFFECTIVE_DATE, TERMS_VERSION } from "../config/plans.js";
+import { sendVerificationCodeEmail } from "../config/email.js";
 
 const router = Router();
+const VERIFICATION_TTL_MS = 10 * 60 * 1000;
+const VERIFICATION_RESEND_MS = 60 * 1000;
+const VERIFICATION_MAX_ATTEMPTS = 5;
+const VERIFICATION_SECRET = process.env.JWT_SECRET || "dev-mngwell-secret-change-me";
+
+function hashVerificationCode(code) {
+  return createHmac("sha256", VERIFICATION_SECRET).update(String(code)).digest("hex");
+}
+
+async function sendVerificationCode(user) {
+  const code = String(randomInt(100000, 1000000));
+  const now = new Date();
+  user.emailVerificationCodeHash = hashVerificationCode(code);
+  user.emailVerificationExpiresAt = new Date(now.getTime() + VERIFICATION_TTL_MS);
+  user.emailVerificationSentAt = now;
+  user.emailVerificationAttempts = 0;
+  await user.save();
+  try {
+    await sendVerificationCodeEmail({ to: user.email, userName: user.name, code });
+    return true;
+  } catch (error) {
+    user.emailVerificationSentAt = null;
+    await user.save();
+    console.error("Could not send signup verification email:", error.message);
+    return false;
+  }
+}
 
 function sanitizeUser(user) {
   return {
@@ -16,6 +46,7 @@ function sanitizeUser(user) {
     email: user.email,
     planId: user.planId,
     role: user.role,
+    status: user.status || "active",
     termsAcceptedVersion: user.termsAcceptedVersion,
     termsAcceptedAt: user.termsAcceptedAt,
     createdAt: user.createdAt,
@@ -61,6 +92,7 @@ router.post("/signup", async (req, res, next) => {
       termsAcceptedVersion: TERMS_VERSION,
       termsEffectiveDate: TERMS_EFFECTIVE_DATE,
       termsAcceptedAt: new Date(),
+      emailVerified: false,
     });
 
     await Folder.create({
@@ -69,8 +101,12 @@ router.post("/signup", async (req, res, next) => {
       scope: "personal",
     });
 
-    const token = signToken(newUser);
-    return res.status(201).json({ token, user: sanitizeUser(newUser) });
+    const emailSent = await sendVerificationCode(newUser);
+    return res.status(201).json({
+      verificationRequired: true,
+      deliveryStatus: emailSent ? "sent" : "failed",
+      email: newUser.email,
+    });
   } catch (err) {
     return next(err);
   }
@@ -86,7 +122,7 @@ router.post("/login", async (req, res, next) => {
     }
 
     const user = await User.findOne({ email: normalizedEmail });
-    if (!user) {
+    if (!user || user.status === "suspended") {
       return res.status(401).json({ error: "Invalid email or password." });
     }
 
@@ -95,11 +131,81 @@ router.post("/login", async (req, res, next) => {
       return res.status(401).json({ error: "Invalid email or password." });
     }
 
+    if (user.emailVerified === false) {
+      return res.status(403).json({ error: "Verify your email before signing in.", code: "EMAIL_NOT_VERIFIED" });
+    }
+
+    if (user.role === "admin") {
+      await AdminActivity.create({
+        adminId: user._id,
+        adminName: user.name,
+        adminEmail: user.email,
+        action: "admin_login",
+        targetType: "session",
+        summary: "Administrator signed in.",
+      });
+    }
+
     const token = signToken(user);
     return res.json({ token, user: sanitizeUser(user) });
   } catch (err) {
     return next(err);
   }
+});
+
+router.post("/verify-email", async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const code = String(req.body?.code || "").trim();
+    if (!email || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: "Enter the six-digit verification code." });
+    }
+    const user = await User.findOne({ email }).select("+emailVerificationCodeHash +emailVerificationExpiresAt +emailVerificationAttempts");
+    if (!user || user.emailVerified !== false || !user.emailVerificationCodeHash) {
+      return res.status(400).json({ error: "This code is invalid or has expired. Request a new code." });
+    }
+    if (user.emailVerificationAttempts >= VERIFICATION_MAX_ATTEMPTS) {
+      return res.status(429).json({ error: "Too many incorrect attempts. Request a new code to try again." });
+    }
+    if (!user.emailVerificationExpiresAt || user.emailVerificationExpiresAt.getTime() <= Date.now()) {
+      return res.status(400).json({ error: "This code has expired. Request a new code." });
+    }
+    const submittedHash = Buffer.from(hashVerificationCode(code), "hex");
+    const storedHash = Buffer.from(user.emailVerificationCodeHash, "hex");
+    const isValid = submittedHash.length === storedHash.length && timingSafeEqual(submittedHash, storedHash);
+    if (!isValid) {
+      user.emailVerificationAttempts += 1;
+      await user.save();
+      return res.status(400).json({ error: "That code is incorrect. Check it and try again." });
+    }
+
+    user.emailVerified = true;
+    user.emailVerificationCodeHash = undefined;
+    user.emailVerificationExpiresAt = undefined;
+    user.emailVerificationSentAt = undefined;
+    user.emailVerificationAttempts = 0;
+    await user.save();
+    return res.json({ token: signToken(user), user: sanitizeUser(user) });
+  } catch (err) { return next(err); }
+});
+
+router.post("/resend-verification", async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: "Enter a valid email address." });
+    }
+    const user = await User.findOne({ email }).select("name email emailVerified +emailVerificationSentAt +emailVerificationCodeHash +emailVerificationExpiresAt +emailVerificationAttempts");
+    if (!user || user.emailVerified !== false) return res.json({ sent: true });
+    const elapsed = user.emailVerificationSentAt ? Date.now() - user.emailVerificationSentAt.getTime() : VERIFICATION_RESEND_MS;
+    if (elapsed < VERIFICATION_RESEND_MS) {
+      const waitSeconds = Math.ceil((VERIFICATION_RESEND_MS - elapsed) / 1000);
+      return res.status(429).json({ error: `Please wait ${waitSeconds} seconds before requesting another code.` });
+    }
+    const sent = await sendVerificationCode(user);
+    if (!sent) return res.status(503).json({ error: "We could not send the code right now. Check your email service configuration and try again." });
+    return res.json({ sent: true });
+  } catch (err) { return next(err); }
 });
 
 router.get("/me", requireAuth, (req, res) => {

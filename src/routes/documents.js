@@ -9,15 +9,83 @@ import {
   isCloudinaryConfigured,
   uploadBufferToCloudinary,
 } from "../config/cloudinary.js";
+import {
+  parseDocumentImageWithGroq,
+  parseDocumentTextWithGroq,
+} from "../config/groqOcr.js";
+import {
+  isResendConfigured,
+  sendExpiryReminderEmail,
+} from "../config/email.js";
 import { dispatchDueReminderForDocument } from "../services/expiryReminders.js";
 
 const router = Router();
-router.use(requireAuth);
 
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
 });
+
+// Stateless OCR preview endpoint (never saves to DB or Cloudinary)
+router.post("/ocr", upload.single("file"), async (req, res, next) => {
+  try {
+    let rawText = String(req.body?.rawText || "").trim();
+    const fileName = String(
+      req.body?.fileName || req.file?.originalname || ""
+    ).trim();
+
+    if (
+      req.file &&
+      req.file.mimetype.startsWith("image/") &&
+      process.env.GROQ_VISION_MODEL
+    ) {
+      try {
+        const visionParsed = await parseDocumentImageWithGroq(
+          req.file.buffer,
+          req.file.mimetype,
+          fileName
+        );
+        return res.json(visionParsed);
+      } catch (visionErr) {
+        if (!rawText) {
+          return next(visionErr);
+        }
+      }
+    }
+
+    if (!rawText && req.file) {
+      if (
+        req.file.mimetype === "application/pdf" ||
+        req.file.mimetype.startsWith("text/")
+      ) {
+        rawText = req.file.buffer.toString("utf8").slice(0, 12000);
+      }
+    }
+
+    if (!rawText) {
+      return res.json({
+        title: fileName.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim(),
+        docType: "",
+        fields: {
+          fullName: "",
+          dateOfBirth: "",
+          age: null,
+          address: "",
+          documentNumber: "",
+          vehicleNumber: "",
+          expiryDate: "",
+        },
+      });
+    }
+
+    const parsed = await parseDocumentTextWithGroq(rawText, fileName);
+    return res.json(parsed);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.use(requireAuth);
 
 function detectMismatches(userDocs) {
   const active = userDocs.filter((d) => d.status === "active");
@@ -242,6 +310,58 @@ router.patch("/:id/reminders", async (req, res, next) => {
     });
 
     return res.json({ document: doc });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post("/:id/send-reminder", async (req, res, next) => {
+  try {
+    if (!isResendConfigured()) {
+      return res.status(503).json({
+        error: "Email delivery is not configured in mng_backend/.env.",
+      });
+    }
+
+    const doc = await Document.findOne({
+      _id: req.params.id,
+      userId: req.user._id,
+    });
+    if (!doc) {
+      return res.status(404).json({ error: "Document not found." });
+    }
+    if (!doc.confirmed || !doc.expiryDate) {
+      return res.status(400).json({
+        error: "Confirm the document expiry date before sending an email reminder.",
+      });
+    }
+    if (!doc.reminders?.email) {
+      return res.status(400).json({
+        error: "Email reminders are turned off for this document.",
+      });
+    }
+
+    const diffDays = Math.ceil(
+      (new Date(doc.expiryDate).setHours(0, 0, 0, 0) -
+        new Date().setHours(0, 0, 0, 0)) /
+        (1000 * 60 * 60 * 24)
+    );
+    const daysLeftLabel =
+      diffDays < 0
+        ? `Expired ${Math.abs(diffDays)} days ago`
+        : diffDays === 0
+        ? "Expires today"
+        : `${diffDays} days remaining`;
+
+    const result = await sendExpiryReminderEmail({
+      to: req.user.email,
+      userName: req.user.name,
+      docTitle: doc.title,
+      expiryDate: doc.expiryDate,
+      daysLeftLabel,
+    });
+
+    return res.json({ sent: true, emailId: result.id || null });
   } catch (err) {
     return next(err);
   }

@@ -33,6 +33,7 @@ async function upsertAccount(account, seedDemoRecords = false) {
       passwordHash,
       planId: account.planId,
       role: account.role,
+      emailVerified: true,
       termsAcceptedVersion: TERMS_VERSION,
       termsEffectiveDate: TERMS_EFFECTIVE_DATE,
       termsAcceptedAt: new Date(),
@@ -42,6 +43,7 @@ async function upsertAccount(account, seedDemoRecords = false) {
     user.passwordHash = passwordHash;
     user.role = account.role;
     user.planId = account.planId;
+    user.emailVerified = true;
     await user.save();
   }
 

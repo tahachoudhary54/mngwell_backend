@@ -5,7 +5,12 @@ const JWT_SECRET = process.env.JWT_SECRET || "dev-mngwell-secret-change-me";
 
 export function signToken(user) {
   return jwt.sign(
-    { sub: String(user._id), email: user.email, role: user.role || "user" },
+    {
+      sub: String(user._id),
+      email: user.email,
+      role: user.role || "user",
+      tokenVersion: Number(user.tokenVersion || 0),
+    },
     JWT_SECRET,
     { expiresIn: "7d" }
   );
@@ -24,6 +29,15 @@ export async function requireAuth(req, res, next) {
     const user = await User.findById(payload.sub);
     if (!user) {
       return res.status(401).json({ error: "Account not found." });
+    }
+    if (user.emailVerified === false) {
+      return res.status(403).json({ error: "Verify your email before accessing your account." });
+    }
+    if (user.status === "suspended") {
+      return res.status(403).json({ error: "This account is suspended." });
+    }
+    if (Number(payload.tokenVersion || 0) !== Number(user.tokenVersion || 0)) {
+      return res.status(401).json({ error: "This session has been signed out." });
     }
     req.user = user;
     return next();

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import mongoose from "mongoose";
 import { Folder } from "../models/Folder.js";
 import { Document } from "../models/Document.js";
 import { requireAuth } from "../middleware/auth.js";
@@ -69,6 +70,9 @@ router.post("/", async (req, res, next) => {
 
 router.patch("/:id", async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid folder id." });
+    }
     const name = String(req.body?.name || "").trim();
     if (!name) {
       return res.status(400).json({ error: "Folder name is required." });
@@ -89,6 +93,9 @@ router.patch("/:id", async (req, res, next) => {
 
 router.delete("/:id", async (req, res, next) => {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid folder id." });
+    }
     const target = await Folder.findOne({
       _id: req.params.id,
       userId: req.user._id,
