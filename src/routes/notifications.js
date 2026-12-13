@@ -29,6 +29,12 @@ function daysUntil(expiryDate, today) {
   return Math.round((expiry - current) / DAY_MS);
 }
 
+function reminderDate(expiryDate, scheduledDay) {
+  const date = new Date(`${String(expiryDate).slice(0, 10)}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - scheduledDay);
+  return date.toISOString().slice(0, 10);
+}
+
 router.get("/", async (req, res, next) => {
   try {
     const [announcements, docs] = await Promise.all([
@@ -61,8 +67,9 @@ router.get("/", async (req, res, next) => {
         expiryDate: String(doc.expiryDate).slice(0, 10),
         daysLeft,
         scheduledDay,
+        scheduledFor: reminderDate(doc.expiryDate, scheduledDay),
       }];
-    });
+    }).sort((a, b) => b.scheduledFor.localeCompare(a.scheduledFor));
     return res.json({ announcements, expiryReminders });
   } catch (err) { return next(err); }
 });
