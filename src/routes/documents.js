@@ -237,6 +237,10 @@ router.post("/", upload.single("file"), async (req, res, next) => {
       status: "active",
     });
 
+    dispatchDueReminderForDocument(doc._id).catch((error) => {
+      console.error("Could not check reminder after document creation:", error.message);
+    });
+
     return res.status(201).json({ document: doc });
   } catch (err) {
     return next(err);
