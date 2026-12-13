@@ -1,20 +1,69 @@
 import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { Announcement } from "../models/Announcement.js";
+import { Document } from "../models/Document.js";
 
 const router = Router();
 router.use(requireAuth);
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const REMINDER_TIME_ZONE = "Asia/Kolkata";
+
+function todayInIndia() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: REMINDER_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+function daysUntil(expiryDate, today) {
+  const expiryKey = String(expiryDate || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryKey)) return null;
+  const expiry = Date.parse(`${expiryKey}T00:00:00Z`);
+  const current = Date.parse(`${today}T00:00:00Z`);
+  if (!Number.isFinite(expiry) || !Number.isFinite(current)) return null;
+  return Math.round((expiry - current) / DAY_MS);
+}
+
 router.get("/", async (req, res, next) => {
   try {
-    const announcements = await Announcement.find({
-      $or: [
-        { audience: "all" },
-        { audience: req.user.planId },
-        { audience: "selected", recipientIds: req.user._id },
-      ],
-    }).select("title message type publishedAt").sort({ publishedAt: -1 }).limit(100).lean();
-    return res.json({ announcements });
+    const [announcements, docs] = await Promise.all([
+      Announcement.find({
+        $or: [
+          { audience: "all" },
+          { audience: req.user.planId },
+          { audience: "selected", recipientIds: req.user._id },
+        ],
+      }).select("title message type publishedAt").sort({ publishedAt: -1 }).limit(100).lean(),
+      Document.find({
+        userId: req.user._id,
+        status: "active",
+        confirmed: true,
+        expiryDate: { $type: "string", $ne: "" },
+        "reminders.inApp": true,
+      }).select("title expiryDate reminders.days").lean(),
+    ]);
+    const today = todayInIndia();
+    const expiryReminders = docs.flatMap((doc) => {
+      const daysLeft = daysUntil(doc.expiryDate, today);
+      if (daysLeft === null || daysLeft < 0) return [];
+      const scheduledDay = (doc.reminders?.days || []).map(Number).find(
+        (day) => Number.isInteger(day) && day >= 0 && (daysLeft === day || daysLeft === day - 1)
+      );
+      if (scheduledDay === undefined) return [];
+      return [{
+        id: String(doc._id),
+        title: doc.title,
+        expiryDate: String(doc.expiryDate).slice(0, 10),
+        daysLeft,
+        scheduledDay,
+      }];
+    });
+    return res.json({ announcements, expiryReminders });
   } catch (err) { return next(err); }
 });
 
