@@ -14,9 +14,20 @@ import { startExpiryReminderScheduler } from "./services/expiryReminders.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
-const CORS_ORIGIN = process.env.CORS_ORIGIN || "http://localhost:3000";
+const CORS_ORIGINS = new Set(
+  (process.env.CORS_ORIGIN || "http://localhost:3000,https://mngwell.xyz")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+);
 
-app.use(cors({ origin: CORS_ORIGIN, credentials: true }));
+app.use(cors({
+  origin(origin, callback) {
+    const isLocalDevelopmentOrigin = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin || "");
+    callback(null, !origin || CORS_ORIGINS.has(origin) || isLocalDevelopmentOrigin);
+  },
+  credentials: true,
+}));
 app.use(express.json());
 
 app.get("/health", (_req, res) => {
