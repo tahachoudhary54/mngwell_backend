@@ -39,6 +39,10 @@ const documentSchema = new mongoose.Schema(
       sentEmailKeys: { type: [String], default: [] },
       sentWhatsappKeys: { type: [String], default: [] },
     },
+    relatedDocumentIds: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Document" }],
+      default: [],
+    },
     status: { type: String, enum: ["active", "archived"], default: "active" },
   },
   { timestamps: true }

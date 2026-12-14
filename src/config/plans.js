@@ -9,7 +9,7 @@ export const PLANS = {
     folderCountLimit: 2,
     familyFoldersAllowed: false,
     whatsappRemindersAllowed: false,
-    relationshipGraphAllowed: false,
+    relationshipGraphAllowed: true,
     reminderDaysAllowed: [30, 7, 2],
     channelsAllowed: ["email", "inApp"],
     features: [
@@ -18,6 +18,7 @@ export const PLANS = {
       "Chatbot access across your own folders",
       "Email and in-website expiry reminders",
       "User-selected 30-day, 7-day, and/or 2-day reminder schedule",
+      "Document relationship graph connecting related records",
     ],
   },
   premium: {

@@ -537,9 +537,33 @@ router.patch("/support/:id", async (req, res, next) => {
 
 router.get("/activity", async (req, res, next) => {
   try {
-    const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 100));
-    return res.json({ activity: await AdminActivity.find({}).sort({ createdAt: -1 }).limit(limit).lean() });
-  } catch (err) { return next(err); }
+    const hasPage = req.query.page !== undefined;
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.max(
+      1,
+      Math.min(200, Number(req.query.limit) || (hasPage ? 10 : 100))
+    );
+    const skip = hasPage ? (page - 1) * limit : 0;
+
+    const [activity, total] = await Promise.all([
+      AdminActivity.find({})
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      AdminActivity.countDocuments({}),
+    ]);
+
+    return res.json({
+      activity,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 router.get("/settings", async (req, res) => {

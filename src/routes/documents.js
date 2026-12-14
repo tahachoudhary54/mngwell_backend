@@ -112,6 +112,136 @@ function detectMismatches(userDocs) {
   return mismatches;
 }
 
+const RELATED_CATEGORY_GROUPS = [
+  {
+    name: "Vehicle & Driving",
+    pattern: /(vehicle|car|bike|motor|driving\s*licen|puc|rc\b|insurance)/i,
+  },
+  {
+    name: "Identity & Travel",
+    pattern: /(passport|visa|aadhaar|pan\b|identity|id\s*card)/i,
+  },
+  {
+    name: "Home & Utilities",
+    pattern: /(property|deed|rent|lease|electricity|water|gas|utility|tax)/i,
+  },
+  {
+    name: "Health & Warranties",
+    pattern: /(warranty|appliance|gym|membership|health|medical|appointment)/i,
+  },
+];
+
+function classifyGraphGroup(doc) {
+  const text = `${doc.docType || ""} ${doc.title || ""}`;
+  return RELATED_CATEGORY_GROUPS.find((g) => g.pattern.test(text))?.name || null;
+}
+
+function buildRelationshipGraph(docs, folders) {
+  const folderMap = new Map(folders.map((f) => [String(f._id), f.name]));
+  const activeDocs = docs.filter((d) => d.status === "active");
+
+  const nodes = activeDocs.map((d) => ({
+    id: String(d._id),
+    title: d.title,
+    docType: d.docType || "Other",
+    folderId: String(d.folderId),
+    folderName: folderMap.get(String(d.folderId)) || "Folder",
+    expiryDate: d.expiryDate || null,
+    fileUrl: d.fileUrl || null,
+    fileName: d.fileName || null,
+    fullName: d.extractedFields?.fullName || null,
+    vehicleNumber: d.extractedFields?.vehicleNumber || null,
+    documentNumber: d.extractedFields?.documentNumber || null,
+    group: classifyGraphGroup(d),
+  }));
+
+  const edgeMap = new Map();
+  const addEdge = (sourceId, targetId, kind, reason) => {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const [a, b] = sourceId < targetId ? [sourceId, targetId] : [targetId, sourceId];
+    const key = `${a}:${b}:${kind}`;
+    if (!edgeMap.has(key)) {
+      edgeMap.set(key, { id: key, source: a, target: b, kind, reason });
+    }
+  };
+
+  const activeIdSet = new Set(nodes.map((n) => n.id));
+  for (const doc of activeDocs) {
+    const srcId = String(doc._id);
+    for (const relId of doc.relatedDocumentIds || []) {
+      const tgtId = String(relId);
+      if (activeIdSet.has(tgtId)) {
+        addEdge(srcId, tgtId, "manual", "Linked manually");
+      }
+    }
+  }
+
+  for (let i = 0; i < nodes.length; i += 1) {
+    for (let j = i + 1; j < nodes.length; j += 1) {
+      const a = nodes[i];
+      const b = nodes[j];
+
+      if (
+        a.vehicleNumber &&
+        b.vehicleNumber &&
+        a.vehicleNumber.replace(/\s+/g, "").toLowerCase() ===
+          b.vehicleNumber.replace(/\s+/g, "").toLowerCase()
+      ) {
+        addEdge(a.id, b.id, "vehicle", `Same vehicle (${a.vehicleNumber})`);
+      }
+
+      if (
+        a.documentNumber &&
+        b.documentNumber &&
+        a.documentNumber.trim().length >= 4 &&
+        a.documentNumber.trim().toLowerCase() === b.documentNumber.trim().toLowerCase()
+      ) {
+        addEdge(a.id, b.id, "reference", `Shared ID (${a.documentNumber})`);
+      }
+
+      if (
+        a.fullName &&
+        b.fullName &&
+        a.fullName.trim().length >= 3 &&
+        a.fullName.trim().toLowerCase() === b.fullName.trim().toLowerCase()
+      ) {
+        addEdge(a.id, b.id, "holder", `Same holder (${a.fullName.trim()})`);
+      }
+
+      if (a.group && b.group && a.group === b.group) {
+        addEdge(a.id, b.id, "category", a.group);
+      } else if (a.folderId === b.folderId) {
+        addEdge(a.id, b.id, "folder", `Same folder (${a.folderName})`);
+      }
+    }
+  }
+
+  return { nodes, edges: [...edgeMap.values()] };
+}
+
+router.get("/relationship-graph", async (req, res, next) => {
+  try {
+    const plan = PLANS[req.user.planId] || PLANS.free;
+    if (!plan.relationshipGraphAllowed) {
+      return res.status(403).json({
+        error: "Document relationship graph is available on the Premium Plan.",
+        upgradeRequired: true,
+      });
+    }
+
+    const [docs, folders] = await Promise.all([
+      Document.find({ userId: req.user._id, status: "active" })
+        .sort({ createdAt: -1 })
+        .lean(),
+      Folder.find({ userId: req.user._id }).select("name").lean(),
+    ]);
+
+    return res.json(buildRelationshipGraph(docs, folders));
+  } catch (err) {
+    return next(err);
+  }
+});
+
 router.get("/", async (req, res, next) => {
   try {
     const userDocs = await Document.find({ userId: req.user._id })
@@ -410,6 +540,71 @@ router.post("/:id/renew", async (req, res, next) => {
   }
 });
 
+router.post("/:id/links", async (req, res, next) => {
+  try {
+    const plan = PLANS[req.user.planId] || PLANS.free;
+    if (!plan.relationshipGraphAllowed) {
+      return res.status(403).json({
+        error: "Document relationship graph is available on the Premium Plan.",
+      });
+    }
+
+    const { targetDocumentId } = req.body || {};
+    if (!targetDocumentId || String(targetDocumentId) === String(req.params.id)) {
+      return res.status(400).json({ error: "Select another document to link." });
+    }
+
+    const [sourceDoc, targetDoc] = await Promise.all([
+      Document.findOne({ _id: req.params.id, userId: req.user._id, status: "active" }),
+      Document.findOne({ _id: targetDocumentId, userId: req.user._id, status: "active" }),
+    ]);
+    if (!sourceDoc || !targetDoc) {
+      return res.status(404).json({ error: "Document not found." });
+    }
+
+    await Promise.all([
+      Document.updateOne(
+        { _id: sourceDoc._id },
+        { $addToSet: { relatedDocumentIds: targetDoc._id } }
+      ),
+      Document.updateOne(
+        { _id: targetDoc._id },
+        { $addToSet: { relatedDocumentIds: sourceDoc._id } }
+      ),
+    ]);
+
+    return res.json({ linked: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete("/:id/links/:targetId", async (req, res, next) => {
+  try {
+    const plan = PLANS[req.user.planId] || PLANS.free;
+    if (!plan.relationshipGraphAllowed) {
+      return res.status(403).json({
+        error: "Document relationship graph is available on the Premium Plan.",
+      });
+    }
+
+    await Promise.all([
+      Document.updateOne(
+        { _id: req.params.id, userId: req.user._id },
+        { $pull: { relatedDocumentIds: req.params.targetId } }
+      ),
+      Document.updateOne(
+        { _id: req.params.targetId, userId: req.user._id },
+        { $pull: { relatedDocumentIds: req.params.id } }
+      ),
+    ]);
+
+    return res.json({ unlinked: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 router.delete("/:id", async (req, res, next) => {
   try {
     const target = await Document.findOne({
@@ -428,6 +623,10 @@ router.delete("/:id", async (req, res, next) => {
     }
 
     await Document.deleteOne({ _id: target._id });
+    await Document.updateMany(
+      { userId: req.user._id },
+      { $pull: { relatedDocumentIds: target._id } }
+    );
     return res.json({ deleted: true });
   } catch (err) {
     return next(err);

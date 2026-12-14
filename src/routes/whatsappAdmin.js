@@ -196,12 +196,30 @@ router.post("/test", async (req, res, next) => {
 
 router.get("/logs", async (req, res, next) => {
   try {
-    const limit = Math.min(Math.max(Number(req.query.limit || 50), 1), 100);
-    const logs = await NotificationLog.find({ channel: "whatsapp" })
-      .sort({ createdAt: -1 })
-      .limit(limit)
-      .lean();
-    return res.json({ logs });
+    const hasPage = req.query.page !== undefined;
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(
+      Math.max(Number(req.query.limit || (hasPage ? 8 : 50)), 1),
+      100
+    );
+    const skip = hasPage ? (page - 1) * limit : 0;
+
+    const [logs, total] = await Promise.all([
+      NotificationLog.find({ channel: "whatsapp" })
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      NotificationLog.countDocuments({ channel: "whatsapp" }),
+    ]);
+
+    return res.json({
+      logs,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    });
   } catch (err) {
     return next(err);
   }
