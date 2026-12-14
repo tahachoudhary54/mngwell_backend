@@ -1,5 +1,6 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
 import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 import { User } from "../models/User.js";
 import { Folder } from "../models/Folder.js";
@@ -125,6 +126,11 @@ router.post("/login", async (req, res, next) => {
     if (!user || user.status === "suspended") {
       return res.status(401).json({ error: "Invalid email or password." });
     }
+    if (!user.passwordHash) {
+      return res.status(400).json({
+        error: "This account uses Google Sign-In. Click Continue with Google.",
+      });
+    }
 
     const valid = await bcrypt.compare(String(password), user.passwordHash);
     if (!valid) {
@@ -206,6 +212,209 @@ router.post("/resend-verification", async (req, res, next) => {
     if (!sent) return res.status(503).json({ error: "We could not send the code right now. Check your email service configuration and try again." });
     return res.json({ sent: true });
   } catch (err) { return next(err); }
+});
+
+function resolveSafeReturnOrigin(rawOrigin) {
+  const fallback = "http://localhost:3000";
+  if (!rawOrigin) return fallback;
+  try {
+    const parsed = new URL(rawOrigin);
+    const allowed = (process.env.CORS_ORIGIN || "http://localhost:3000,https://mngwell.xyz")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const isLocal = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(parsed.origin);
+    if (isLocal || allowed.includes(parsed.origin)) {
+      return parsed.origin;
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return fallback;
+}
+
+function resolveGoogleCallbackUrl(req) {
+  const configured = (
+    process.env.GOOGLE_CALLBACK_URLS ||
+    process.env.GOOGLE_CALLBACK_URL ||
+    ""
+  )
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const fallback =
+    configured[0] || "http://localhost:5030/api/auth/google/callback";
+
+  const rawHost = String(
+    req.get("x-forwarded-host") || req.get("host") || ""
+  )
+    .split(",")[0]
+    .trim();
+
+  if (!rawHost) return fallback;
+
+  if (/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(rawHost)) {
+    return `http://${rawHost}/api/auth/google/callback`;
+  }
+
+  const matchedConfigured = configured.find((url) => {
+    try {
+      return new URL(url).host.toLowerCase() === rawHost.toLowerCase();
+    } catch {
+      return false;
+    }
+  });
+  if (matchedConfigured) return matchedConfigured;
+
+  if (/^(api\.)?mngwell\.xyz$/i.test(rawHost)) {
+    return `https://${rawHost}/api/auth/google/callback`;
+  }
+
+  return fallback;
+}
+
+router.get("/google", (req, res) => {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const callbackUrl = resolveGoogleCallbackUrl(req);
+  const returnTo = resolveSafeReturnOrigin(String(req.query.returnTo || ""));
+
+  if (!clientId || !clientSecret) {
+    return res.redirect(
+      `${returnTo}/login?oauthError=${encodeURIComponent(
+        "Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to mng_backend/.env."
+      )}`
+    );
+  }
+
+  const state = jwt.sign({ returnTo }, VERIFICATION_SECRET, { expiresIn: "10m" });
+  const params = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: callbackUrl,
+    response_type: "code",
+    scope: "openid email profile",
+    access_type: "online",
+    prompt: "select_account",
+    state,
+  });
+
+  return res.redirect(
+    `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`
+  );
+});
+
+router.get("/google/callback", async (req, res) => {
+  const { code, state, error } = req.query;
+  let returnTo = "http://localhost:3000";
+
+  if (state) {
+    try {
+      const decoded = jwt.verify(String(state), VERIFICATION_SECRET);
+      returnTo = resolveSafeReturnOrigin(decoded.returnTo);
+    } catch {
+      return res.redirect(
+        `${returnTo}/login?oauthError=${encodeURIComponent(
+          "Google sign-in session expired. Please try again."
+        )}`
+      );
+    }
+  }
+
+  if (error || !code) {
+    return res.redirect(
+      `${returnTo}/login?oauthError=${encodeURIComponent(
+        "Google sign-in was cancelled or denied."
+      )}`
+    );
+  }
+
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  const callbackUrl = resolveGoogleCallbackUrl(req);
+
+  if (!clientId || !clientSecret) {
+    return res.redirect(
+      `${returnTo}/login?oauthError=${encodeURIComponent(
+        "Google OAuth is not configured on the server."
+      )}`
+    );
+  }
+
+  try {
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code: String(code),
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: callbackUrl,
+        grant_type: "authorization_code",
+      }),
+    });
+    const tokenData = await tokenRes.json();
+    if (!tokenRes.ok || !tokenData.access_token) {
+      throw new Error(
+        tokenData.error_description || "Failed to exchange Google OAuth code."
+      );
+    }
+
+    const profileRes = await fetch(
+      "https://www.googleapis.com/oauth2/v2/userinfo",
+      { headers: { Authorization: `Bearer ${tokenData.access_token}` } }
+    );
+    const profile = await profileRes.json();
+    if (!profileRes.ok || !profile.email) {
+      throw new Error("Could not read your Google email address.");
+    }
+
+    const normalizedEmail = String(profile.email).trim().toLowerCase();
+    let user = await User.findOne({ email: normalizedEmail });
+
+    if (user) {
+      if (user.status === "suspended") {
+        return res.redirect(
+          `${returnTo}/login?oauthError=${encodeURIComponent(
+            "This account is suspended."
+          )}`
+        );
+      }
+      if (!user.googleId) user.googleId = String(profile.id);
+      if (user.emailVerified === false) user.emailVerified = true;
+      await user.save();
+    } else {
+      user = await User.create({
+        name: String(profile.name || normalizedEmail.split("@")[0]).trim(),
+        email: normalizedEmail,
+        authProvider: "google",
+        googleId: String(profile.id),
+        planId: "free",
+        role: "user",
+        emailVerified: true,
+        termsAcceptedVersion: TERMS_VERSION,
+        termsEffectiveDate: TERMS_EFFECTIVE_DATE,
+        termsAcceptedAt: new Date(),
+      });
+
+      await Folder.create({
+        userId: user._id,
+        name: "Personal Records",
+        scope: "personal",
+      });
+    }
+
+    const appToken = signToken(user);
+    return res.redirect(
+      `${returnTo}/auth/google/callback?token=${encodeURIComponent(appToken)}`
+    );
+  } catch (err) {
+    return res.redirect(
+      `${returnTo}/login?oauthError=${encodeURIComponent(
+        err.message || "Google sign-in failed."
+      )}`
+    );
+  }
 });
 
 router.get("/me", requireAuth, (req, res) => {
