@@ -10,6 +10,7 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
     },
+    phone: { type: String, trim: true, default: "" },
     passwordHash: { type: String, required: false },
     authProvider: { type: String, enum: ["local", "google"], default: "local" },
     googleId: { type: String, sparse: true },

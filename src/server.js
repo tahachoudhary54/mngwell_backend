@@ -10,7 +10,9 @@ import planRoutes from "./routes/plans.js";
 import adminRoutes from "./routes/admin.js";
 import supportRoutes from "./routes/support.js";
 import notificationRoutes from "./routes/notifications.js";
+import whatsappAdminRoutes from "./routes/whatsappAdmin.js";
 import { startExpiryReminderScheduler } from "./services/expiryReminders.js";
+import { initWhatsApp, shutdownWhatsApp } from "./services/whatsapp.js";
 
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
@@ -40,6 +42,7 @@ app.use("/api/documents", documentRoutes);
 app.use("/api/assistant", assistantRoutes);
 app.use("/api/plans", planRoutes);
 app.use("/api/admin", adminRoutes);
+app.use("/api/admin/whatsapp", whatsappAdminRoutes);
 app.use("/api/support", supportRoutes);
 app.use("/api/notifications", notificationRoutes);
 
@@ -51,9 +54,28 @@ app.use((err, _req, res, _next) => {
 connectDb()
   .then(() => {
     startExpiryReminderScheduler();
-    app.listen(PORT, () => {
+    const server = app.listen(PORT, () => {
       console.log(`MngWell Express backend listening on http://localhost:${PORT}`);
     });
+
+    initWhatsApp().catch((err) => {
+      console.error("[WhatsApp] Startup initialization error:", err.message);
+    });
+
+    let shuttingDown = false;
+    const gracefulShutdown = async (signal) => {
+      if (shuttingDown) return;
+      shuttingDown = true;
+      console.info(`[Server] Received ${signal}, shutting down gracefully...`);
+      await shutdownWhatsApp().catch(() => {});
+      server.close(() => {
+        process.exit(0);
+      });
+      setTimeout(() => process.exit(0), 5000).unref?.();
+    };
+
+    process.on("SIGINT", () => gracefulShutdown("SIGINT"));
+    process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
   })
   .catch((err) => {
     console.error("Failed to connect to MongoDB:", err.message);

@@ -48,6 +48,7 @@ function sanitizeUser(user) {
     planId: user.planId,
     role: user.role,
     status: user.status || "active",
+    phone: user.phone || "",
     termsAcceptedVersion: user.termsAcceptedVersion,
     termsAcceptedAt: user.termsAcceptedAt,
     createdAt: user.createdAt,
@@ -56,7 +57,7 @@ function sanitizeUser(user) {
 
 router.post("/signup", async (req, res, next) => {
   try {
-    const { name, email, password, acceptedTerms } = req.body || {};
+    const { name, email, phone, password, acceptedTerms } = req.body || {};
 
     if (!name || !String(name).trim()) {
       return res.status(400).json({ error: "Full name is required." });
@@ -64,6 +65,16 @@ router.post("/signup", async (req, res, next) => {
     const normalizedEmail = String(email || "").trim().toLowerCase();
     if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
       return res.status(400).json({ error: "A valid email address is required." });
+    }
+    const normalizedPhone = String(phone || "").trim();
+    const phoneDigits = normalizedPhone.replace(/\D/g, "");
+    if (
+      normalizedPhone &&
+      (!/^[+\d\s().-]+$/.test(normalizedPhone) ||
+        phoneDigits.length < 7 ||
+        phoneDigits.length > 15)
+    ) {
+      return res.status(400).json({ error: "Please enter a valid phone number." });
     }
     if (!password || String(password).length < 8) {
       return res
@@ -87,6 +98,7 @@ router.post("/signup", async (req, res, next) => {
     const newUser = await User.create({
       name: String(name).trim(),
       email: normalizedEmail,
+      phone: normalizedPhone,
       passwordHash,
       planId: "free",
       role: "user",
