@@ -68,14 +68,20 @@ function getWhatsAppTestAllowlist() {
   );
 }
 
-export function isUserAllowedForWhatsAppReminders(user) {
+export function isWhatsAppPlanEligible(user) {
   if (!user || user.status === "suspended") return false;
+  const userPlan = PLANS[user.planId] || PLANS.free;
+  return Boolean(userPlan.whatsappRemindersAllowed);
+}
+
+export function isUserAllowedForWhatsAppReminders(user) {
+  // The test allowlist may bypass the production auto-send flag, but it must
+  // never bypass the user's Premium subscription requirement.
+  if (!isWhatsAppPlanEligible(user)) return false;
   const email = String(user.email || "").trim().toLowerCase();
   const allowlist = getWhatsAppTestAllowlist();
   if (allowlist.has(email)) return true;
-  if (!isWhatsAppAutoRemindersEnabled()) return false;
-  const userPlan = PLANS[user.planId] || PLANS.free;
-  return Boolean(userPlan.whatsappRemindersAllowed);
+  return isWhatsAppAutoRemindersEnabled();
 }
 
 function resolveWhatsAppDueInterval(doc, diffDays) {
