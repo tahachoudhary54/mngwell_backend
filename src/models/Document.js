@@ -31,6 +31,13 @@ const documentSchema = new mongoose.Schema(
       age: { type: Number },
       customFields: [{ name: { type: String, trim: true }, value: { type: String } }],
     },
+    ocrText: { type: String, default: "" },
+    pages: [
+      {
+        pageNumber: { type: Number, required: true },
+        text: { type: String, default: "" },
+      },
+    ],
     reminders: {
       days: { type: [Number], default: [30, 7, 2] },
       email: { type: Boolean, default: true },

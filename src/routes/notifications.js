@@ -2,6 +2,8 @@ import { Router } from "express";
 import { requireAuth } from "../middleware/auth.js";
 import { Announcement } from "../models/Announcement.js";
 import { Document } from "../models/Document.js";
+import { Folder } from "../models/Folder.js";
+import { extractUnlockedFolderIds } from "../services/securityService.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -37,7 +39,7 @@ function reminderDate(expiryDate, scheduledDay) {
 
 router.get("/", async (req, res, next) => {
   try {
-    const [announcements, docs] = await Promise.all([
+    const [announcements, docs, protectedFolders] = await Promise.all([
       Announcement.find({
         $or: [
           { audience: "all" },
@@ -51,10 +53,18 @@ router.get("/", async (req, res, next) => {
         confirmed: true,
         expiryDate: { $type: "string", $ne: "" },
         "reminders.inApp": true,
-      }).select("title expiryDate reminders.days").lean(),
+      }).select("title folderId expiryDate reminders.days").lean(),
+      Folder.find({ userId: req.user._id, isProtected: true }).select("_id").lean(),
     ]);
+    const unlockedIds = extractUnlockedFolderIds(req, req.user);
+    const lockedFolderIds = new Set(
+      protectedFolders
+        .map((f) => String(f._id))
+        .filter((id) => !unlockedIds.has(id))
+    );
     const today = todayInIndia();
     const expiryReminders = docs.flatMap((doc) => {
+      if (lockedFolderIds.has(String(doc.folderId))) return [];
       const daysLeft = daysUntil(doc.expiryDate, today);
       if (daysLeft === null || daysLeft < 0) return [];
       const scheduledDay = (doc.reminders?.days || []).map(Number).find(

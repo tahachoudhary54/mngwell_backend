@@ -10,6 +10,7 @@ import { AdminActivity } from "../models/AdminActivity.js";
 import { requireAuth, signToken } from "../middleware/auth.js";
 import { TERMS_EFFECTIVE_DATE, TERMS_VERSION } from "../config/plans.js";
 import { sendVerificationCodeEmail } from "../config/email.js";
+import { extractUnlockedFolderIds } from "../services/securityService.js";
 
 const router = Router();
 const VERIFICATION_TTL_MS = 10 * 60 * 1000;
@@ -49,6 +50,8 @@ function sanitizeUser(user) {
     role: user.role,
     status: user.status || "active",
     phone: user.phone || "",
+    hasSecurityPassword: Boolean(user.securityPasswordSetAt),
+    securityPasswordSetAt: user.securityPasswordSetAt || null,
     termsAcceptedVersion: user.termsAcceptedVersion,
     termsAcceptedAt: user.termsAcceptedAt,
     createdAt: user.createdAt,
@@ -441,11 +444,21 @@ router.get("/export", requireAuth, async (req, res, next) => {
       Document.find({ userId }).lean(),
       Invoice.find({ userId }).lean(),
     ]);
+    const unlockedIds = extractUnlockedFolderIds(req, req.user);
+    const lockedFolderIds = new Set(
+      folders
+        .filter((f) => f.isProtected && !unlockedIds.has(String(f._id)))
+        .map((f) => String(f._id))
+    );
+    const accessibleDocuments = documents.filter(
+      (d) => !lockedFolderIds.has(String(d.folderId))
+    );
     return res.json({
       exportedAt: new Date().toISOString(),
       user: sanitizeUser(req.user),
       folders,
-      documents,
+      documents: accessibleDocuments,
+      excludedLockedFolderIds: [...lockedFolderIds],
       invoices,
     });
   } catch (err) {

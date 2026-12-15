@@ -22,6 +22,7 @@ function normalizeParsedPayload(parsed) {
   return {
     title: String(parsed.title || "").trim(),
     docType: String(parsed.docType || "").trim(),
+    rawText: String(parsed.ocrText || "").trim(),
     fields: {
       fullName: String(parsed.fullName || "").trim(),
       dateOfBirth,
@@ -44,6 +45,7 @@ Rules:
 - For an Aadhaar Card, DO NOT invent an expiryDate unless an explicit validity/expiry date is printed.
 - Format dateOfBirth and expiryDate as YYYY-MM-DD when complete, otherwise "".
 - Do NOT return age; it will be calculated from dateOfBirth.
+- Put a clean plain-text transcript of all clearly readable labels and text lines in "ocrText" (or "" if unavailable).
 
 JSON keys required:
 {
@@ -54,7 +56,8 @@ JSON keys required:
   "address": "",
   "documentNumber": "",
   "vehicleNumber": "",
-  "expiryDate": ""
+  "expiryDate": "",
+  "ocrText": ""
 }`;
 
 export async function parseDocumentImageWithGroq(buffer, mimeType, fileName = "") {

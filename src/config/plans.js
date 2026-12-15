@@ -80,5 +80,17 @@ export const INDIA_RENEWAL_GUIDES = [
       "Upload the new policy PDF in MngWell to update reminders.",
     ],
   },
+  {
+    id: "aadhaar-update",
+    title: "Aadhaar Address / Detail Update",
+    authority: "UIDAI (Unique Identification Authority of India)",
+    officialUrl: "https://myaadhaar.uidai.gov.in/",
+    lastUpdated: "2026-12-10",
+    steps: [
+      "Check which detail needs updating (name spelling, address, or date of birth) and keep valid supporting proof ready.",
+      "Sign in to myAadhaar with OTP for online address updates, or book an appointment at an Aadhaar Seva Kendra for biometric/demographic changes.",
+      "Download the updated e-Aadhaar PDF once approved and upload it in MngWell.",
+    ],
+  },
 ];
 

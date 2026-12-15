@@ -1,9 +1,14 @@
 import { Router } from "express";
 import multer from "multer";
+import mongoose from "mongoose";
 import { Folder } from "../models/Folder.js";
 import { Document } from "../models/Document.js";
 import { requireAuth } from "../middleware/auth.js";
 import { PLANS } from "../config/plans.js";
+import {
+  extractUnlockedFolderIds,
+  recordSecurityLog,
+} from "../services/securityService.js";
 import {
   deleteFromCloudinary,
   isCloudinaryConfigured,
@@ -86,6 +91,42 @@ router.post("/ocr", upload.single("file"), async (req, res, next) => {
 });
 
 router.use(requireAuth);
+
+async function getLockedFolderIds(req) {
+  const protectedFolders = await Folder.find({
+    userId: req.user._id,
+    isProtected: true,
+  })
+    .select("_id")
+    .lean();
+  const unlockedIds = extractUnlockedFolderIds(req, req.user);
+  return new Set(
+    protectedFolders
+      .map((f) => String(f._id))
+      .filter((id) => !unlockedIds.has(id))
+  );
+}
+
+async function blockIfFolderLocked(req, res, folderId, lockedSet = null) {
+  const locked = lockedSet || (await getLockedFolderIds(req));
+  const key = String(folderId);
+  if (!locked.has(key)) return false;
+  await recordSecurityLog({
+    userId: req.user._id,
+    eventType: "protected_api_access_blocked",
+    status: "blocked",
+    targetType: "folder",
+    targetId: key,
+    req,
+    details: `Blocked direct API request (${req.method} ${req.originalUrl}) to locked protected folder.`,
+  });
+  res.status(403).json({
+    error: "This folder is password-protected. Verify your security password to unlock it.",
+    code: "FOLDER_LOCKED",
+    folderId: key,
+  });
+  return true;
+}
 
 function detectMismatches(userDocs) {
   const active = userDocs.filter((d) => d.status === "active");
@@ -229,14 +270,19 @@ router.get("/relationship-graph", async (req, res, next) => {
       });
     }
 
-    const [docs, folders] = await Promise.all([
+    const [docs, folders, lockedIds] = await Promise.all([
       Document.find({ userId: req.user._id, status: "active" })
         .sort({ createdAt: -1 })
         .lean(),
-      Folder.find({ userId: req.user._id }).select("name").lean(),
+      Folder.find({ userId: req.user._id }).select("name isProtected").lean(),
+      getLockedFolderIds(req),
     ]);
 
-    return res.json(buildRelationshipGraph(docs, folders));
+    const accessibleDocs = docs.filter((d) => !lockedIds.has(String(d.folderId)));
+    return res.json({
+      ...buildRelationshipGraph(accessibleDocs, folders),
+      lockedFolderCount: lockedIds.size,
+    });
   } catch (err) {
     return next(err);
   }
@@ -244,12 +290,21 @@ router.get("/relationship-graph", async (req, res, next) => {
 
 router.get("/", async (req, res, next) => {
   try {
-    const userDocs = await Document.find({ userId: req.user._id })
-      .sort({ createdAt: -1 })
-      .lean();
+    const [userDocs, lockedIds] = await Promise.all([
+      Document.find({ userId: req.user._id }).sort({ createdAt: -1 }).lean(),
+      getLockedFolderIds(req),
+    ]);
     const { folderId, status } = req.query;
 
-    const filtered = userDocs.filter((d) => {
+    if (folderId && (await blockIfFolderLocked(req, res, folderId, lockedIds))) {
+      return;
+    }
+
+    const accessibleDocs = userDocs.filter(
+      (d) => !lockedIds.has(String(d.folderId))
+    );
+
+    const filtered = accessibleDocs.filter((d) => {
       if (folderId && String(d.folderId) !== String(folderId)) return false;
       if (status && d.status !== status) return false;
       return true;
@@ -257,8 +312,30 @@ router.get("/", async (req, res, next) => {
 
     return res.json({
       documents: filtered,
-      mismatches: detectMismatches(userDocs),
+      mismatches: detectMismatches(accessibleDocs),
+      lockedFolderIds: [...lockedIds],
     });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get("/:id", async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid document id." });
+    }
+    const doc = await Document.findOne({
+      _id: req.params.id,
+      userId: req.user._id,
+    }).lean();
+    if (!doc) {
+      return res.status(404).json({ error: "Document not found." });
+    }
+    if (await blockIfFolderLocked(req, res, doc.folderId)) {
+      return;
+    }
+    return res.json({ document: doc });
   } catch (err) {
     return next(err);
   }
@@ -292,6 +369,9 @@ router.post("/", upload.single("file"), async (req, res, next) => {
 
     if (!targetFolder) {
       return res.status(404).json({ error: "Target folder not found." });
+    }
+    if (await blockIfFolderLocked(req, res, targetFolder._id)) {
+      return;
     }
 
     const activeInFolder = await Document.countDocuments({
@@ -358,6 +438,23 @@ router.post("/", upload.single("file"), async (req, res, next) => {
           }
         })(),
       },
+      ocrText: String(req.body?.ocrText || "").trim().slice(0, 50000),
+      pages: (() => {
+        try {
+          const rawPages = req.body?.pages;
+          const parsed = typeof rawPages === "string" ? JSON.parse(rawPages) : rawPages;
+          if (!Array.isArray(parsed)) return [];
+          return parsed
+            .filter((p) => p && Number.isFinite(Number(p.pageNumber)))
+            .slice(0, 20)
+            .map((p) => ({
+              pageNumber: Number(p.pageNumber),
+              text: String(p.text || "").trim().slice(0, 12000),
+            }));
+        } catch {
+          return [];
+        }
+      })(),
       reminders: {
         days: [30, 7, 2],
         email: true,
@@ -386,6 +483,9 @@ router.patch("/:id/confirm", async (req, res, next) => {
     });
     if (!doc) {
       return res.status(404).json({ error: "Document not found." });
+    }
+    if (await blockIfFolderLocked(req, res, doc.folderId)) {
+      return;
     }
 
     if (title !== undefined) {
@@ -429,6 +529,9 @@ router.patch("/:id/reminders", async (req, res, next) => {
     if (!doc) {
       return res.status(404).json({ error: "Document not found." });
     }
+    if (await blockIfFolderLocked(req, res, doc.folderId)) {
+      return;
+    }
 
     if (Array.isArray(days)) {
       doc.reminders.days = days
@@ -463,6 +566,9 @@ router.post("/:id/send-reminder", async (req, res, next) => {
     });
     if (!doc) {
       return res.status(404).json({ error: "Document not found." });
+    }
+    if (await blockIfFolderLocked(req, res, doc.folderId)) {
+      return;
     }
     if (!doc.confirmed || !doc.expiryDate) {
       return res.status(400).json({
@@ -515,6 +621,9 @@ router.post("/:id/renew", async (req, res, next) => {
     if (!oldDoc) {
       return res.status(404).json({ error: "Document not found." });
     }
+    if (await blockIfFolderLocked(req, res, oldDoc.folderId)) {
+      return;
+    }
 
     oldDoc.status = "archived";
     await oldDoc.save();
@@ -561,6 +670,13 @@ router.post("/:id/links", async (req, res, next) => {
     if (!sourceDoc || !targetDoc) {
       return res.status(404).json({ error: "Document not found." });
     }
+    const lockedIds = await getLockedFolderIds(req);
+    if (await blockIfFolderLocked(req, res, sourceDoc.folderId, lockedIds)) {
+      return;
+    }
+    if (await blockIfFolderLocked(req, res, targetDoc.folderId, lockedIds)) {
+      return;
+    }
 
     await Promise.all([
       Document.updateOne(
@@ -588,6 +704,18 @@ router.delete("/:id/links/:targetId", async (req, res, next) => {
       });
     }
 
+    const [sourceDoc, targetDoc] = await Promise.all([
+      Document.findOne({ _id: req.params.id, userId: req.user._id }).select("folderId").lean(),
+      Document.findOne({ _id: req.params.targetId, userId: req.user._id }).select("folderId").lean(),
+    ]);
+    const lockedIds = await getLockedFolderIds(req);
+    if (sourceDoc && (await blockIfFolderLocked(req, res, sourceDoc.folderId, lockedIds))) {
+      return;
+    }
+    if (targetDoc && (await blockIfFolderLocked(req, res, targetDoc.folderId, lockedIds))) {
+      return;
+    }
+
     await Promise.all([
       Document.updateOne(
         { _id: req.params.id, userId: req.user._id },
@@ -613,6 +741,9 @@ router.delete("/:id", async (req, res, next) => {
     });
     if (!target) {
       return res.status(404).json({ error: "Document not found." });
+    }
+    if (await blockIfFolderLocked(req, res, target.folderId)) {
+      return;
     }
 
     if (target.cloudinaryPublicId) {

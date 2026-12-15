@@ -11,6 +11,7 @@ import adminRoutes from "./routes/admin.js";
 import supportRoutes from "./routes/support.js";
 import notificationRoutes from "./routes/notifications.js";
 import whatsappAdminRoutes from "./routes/whatsappAdmin.js";
+import securityRoutes from "./routes/security.js";
 import { startExpiryReminderScheduler } from "./services/expiryReminders.js";
 import { initWhatsApp, shutdownWhatsApp } from "./services/whatsapp.js";
 
@@ -45,6 +46,7 @@ app.use("/api/admin", adminRoutes);
 app.use("/api/admin/whatsapp", whatsappAdminRoutes);
 app.use("/api/support", supportRoutes);
 app.use("/api/notifications", notificationRoutes);
+app.use("/api/security", securityRoutes);
 
 app.use((err, _req, res, _next) => {
   console.error(err);
