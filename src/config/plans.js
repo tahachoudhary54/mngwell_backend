@@ -24,6 +24,8 @@ export const PLANS = {
   premium: {
     id: "premium",
     name: "Premium Plan",
+    durationValue: 1,
+    durationUnit: "years",
     folderFileLimit: null, // Exact cap TBD per Flow.md
     folderCountLimit: null,
     familyFoldersAllowed: true,

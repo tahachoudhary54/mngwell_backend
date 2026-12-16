@@ -47,6 +47,7 @@ function sanitizeUser(user) {
     name: user.name,
     email: user.email,
     planId: user.planId,
+    planExpiresAt: user.planExpiresAt || null,
     role: user.role,
     status: user.status || "active",
     phone: user.phone || "",

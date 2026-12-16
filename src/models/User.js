@@ -15,6 +15,7 @@ const userSchema = new mongoose.Schema(
     authProvider: { type: String, enum: ["local", "google"], default: "local" },
     googleId: { type: String, sparse: true },
     planId: { type: String, enum: ["free", "premium"], default: "free" },
+    planExpiresAt: { type: Date, default: null },
     role: { type: String, enum: ["user", "admin"], default: "user" },
     status: { type: String, enum: ["active", "suspended"], default: "active", index: true },
     emailVerified: { type: Boolean, default: true, index: true },

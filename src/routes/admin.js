@@ -353,6 +353,12 @@ router.put("/plans", async (req, res, next) => {
       }
       if (plan.folderFileLimit !== null && (!Number.isInteger(Number(plan.folderFileLimit)) || Number(plan.folderFileLimit) < 1)) return res.status(400).json({ error: `Invalid ${id} folder file limit.` });
       if (plan.price !== null && plan.price !== undefined && (!Number.isFinite(Number(plan.price)) || Number(plan.price) < 0)) return res.status(400).json({ error: `Invalid ${id} plan price.` });
+      if (plan.durationValue !== null && plan.durationValue !== undefined && (!Number.isInteger(Number(plan.durationValue)) || Number(plan.durationValue) < 1)) {
+        return res.status(400).json({ error: `Invalid ${id} plan duration value.` });
+      }
+      if (plan.durationUnit !== undefined && plan.durationUnit !== null && !["months", "years"].includes(plan.durationUnit)) {
+        return res.status(400).json({ error: `Invalid ${id} plan duration unit.` });
+      }
     }
     const current = await PlanCatalog.findOne({});
     const historyEntry = current ? { revision: current.revision, plans: current.plans, changedBy: req.user._id, changedAt: new Date() } : null;

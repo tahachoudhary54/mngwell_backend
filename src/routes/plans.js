@@ -124,9 +124,27 @@ router.post("/verify-payment", requireAuth, async (req, res, next) => {
     invoice.razorpayPaymentId = paymentId;
     invoice.paidAt = new Date();
     await invoice.save();
-    await User.updateOne({ _id: req.user._id }, { $set: { planId: invoice.planId } });
 
-    return res.json({ success: true, planId: invoice.planId, invoice });
+    const catalog = await PlanCatalog.findOne({}).lean();
+    const activePlan = (catalog?.plans || PLANS)[invoice.planId];
+    let planExpiresAt = null;
+    const durationValue = Number(activePlan?.durationValue);
+    if (Number.isInteger(durationValue) && durationValue >= 1) {
+      const expiry = new Date();
+      if (activePlan?.durationUnit === "years") {
+        expiry.setFullYear(expiry.getFullYear() + durationValue);
+      } else {
+        expiry.setMonth(expiry.getMonth() + durationValue);
+      }
+      planExpiresAt = expiry;
+    }
+
+    await User.updateOne(
+      { _id: req.user._id },
+      { $set: { planId: invoice.planId, planExpiresAt } }
+    );
+
+    return res.json({ success: true, planId: invoice.planId, planExpiresAt, invoice });
   } catch (err) {
     console.error("Razorpay payment verification failed:", err.message);
     return res.status(500).json({ error: "Could not verify the payment. Please contact support before retrying." });
@@ -158,7 +176,7 @@ router.post("/select", requireAuth, async (req, res, next) => {
     }
 
     if (planId === "free") {
-      await User.updateOne({ _id: req.user._id }, { planId: "free" });
+      await User.updateOne({ _id: req.user._id }, { $set: { planId: "free", planExpiresAt: null } });
       return res.json({ planId: "free", invoice: null });
     }
 
