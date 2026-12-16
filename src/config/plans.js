@@ -37,7 +37,6 @@ export const PLANS = {
       "Higher per-folder file limit (exact cap TBD)",
       "Family group folders",
       "WhatsApp reminders, when selected",
-      "Document relationship graph connecting related records",
     ],
   },
 };
