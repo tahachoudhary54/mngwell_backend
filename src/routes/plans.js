@@ -176,6 +176,11 @@ router.post("/select", requireAuth, async (req, res, next) => {
     }
 
     if (planId === "free") {
+      if (req.user.planId === "premium") {
+        return res.status(409).json({
+          error: "Your Premium Plan is active until it expires. You will automatically return to the Free Plan after expiry.",
+        });
+      }
       await User.updateOne({ _id: req.user._id }, { $set: { planId: "free", planExpiresAt: null } });
       return res.json({ planId: "free", invoice: null });
     }

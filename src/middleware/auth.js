@@ -39,6 +39,18 @@ export async function requireAuth(req, res, next) {
     if (Number(payload.tokenVersion || 0) !== Number(user.tokenVersion || 0)) {
       return res.status(401).json({ error: "This session has been signed out." });
     }
+    if (
+      user.planId === "premium" &&
+      user.planExpiresAt &&
+      new Date(user.planExpiresAt).getTime() <= Date.now()
+    ) {
+      user.planId = "free";
+      user.planExpiresAt = null;
+      await User.updateOne(
+        { _id: user._id },
+        { $set: { planId: "free", planExpiresAt: null } }
+      );
+    }
     req.user = user;
     return next();
   } catch {
