@@ -37,6 +37,17 @@ export async function sendVerificationCodeEmail({ to, userName, code }) {
   });
 }
 
+export async function sendAccountChangeCodeEmail({ to, userName, code }) {
+  const safeName = String(userName || "there").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[character]);
+  return sendEmail({
+    to,
+    subject: "MngWell account change verification code",
+    html: `<div style="font-family:Arial,sans-serif;color:#071A42;max-width:560px;margin:0 auto;padding:28px;border:1px solid #DDE7FF;border-radius:16px"><h1 style="font-size:24px;margin:0 0 16px">Confirm your account change</h1><p style="color:#536078">Hi ${safeName}, enter this code in MngWell to verify updating your email address or password.</p><div style="margin:24px 0;padding:18px;text-align:center;border-radius:12px;background:#EEF3FF;color:#1557E8;font-size:32px;font-weight:700;letter-spacing:8px">${code}</div><p style="color:#536078">This code expires in 10 minutes. If you did not request this change, please secure your account.</p></div>`,
+  });
+}
+
 export async function sendSecurityRecoveryCodeEmail({ to, userName, code }) {
   const safeName = String(userName || "there").replace(/[&<>"']/g, (character) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",

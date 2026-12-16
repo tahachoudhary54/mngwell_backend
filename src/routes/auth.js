@@ -9,7 +9,7 @@ import { Invoice } from "../models/Invoice.js";
 import { AdminActivity } from "../models/AdminActivity.js";
 import { requireAuth, signToken } from "../middleware/auth.js";
 import { TERMS_EFFECTIVE_DATE, TERMS_VERSION } from "../config/plans.js";
-import { sendVerificationCodeEmail } from "../config/email.js";
+import { sendAccountChangeCodeEmail, sendVerificationCodeEmail } from "../config/email.js";
 import { extractUnlockedFolderIds } from "../services/securityService.js";
 
 const router = Router();
@@ -434,6 +434,161 @@ router.get("/google/callback", async (req, res) => {
 
 router.get("/me", requireAuth, (req, res) => {
   return res.json({ user: sanitizeUser(req.user) });
+});
+
+router.patch("/me", requireAuth, async (req, res, next) => {
+  try {
+    const { name, phone } = req.body || {};
+    if (name === undefined && phone === undefined) {
+      return res.status(400).json({ error: "Provide name or phone to update." });
+    }
+    if (name !== undefined) {
+      const trimmedName = String(name).trim();
+      if (!trimmedName) {
+        return res.status(400).json({ error: "Name cannot be empty." });
+      }
+      req.user.name = trimmedName;
+    }
+    if (phone !== undefined) {
+      req.user.phone = String(phone).trim();
+    }
+    await req.user.save();
+    return res.json({ user: sanitizeUser(req.user) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post("/account-otp/send", requireAuth, async (req, res, next) => {
+  try {
+    const enteredEmail = String(req.body?.currentEmail || "").trim().toLowerCase();
+    if (!enteredEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(enteredEmail)) {
+      return res.status(400).json({ error: "Enter your currently logged-in email address." });
+    }
+    if (enteredEmail !== String(req.user.email || "").trim().toLowerCase()) {
+      return res.status(400).json({ error: "Entered email does not match your logged-in account email." });
+    }
+
+    const user = await User.findById(req.user._id).select(
+      "name email +accountChangeSentAt +accountChangeCodeHash +accountChangeExpiresAt +accountChangeAttempts"
+    );
+    if (!user) {
+      return res.status(404).json({ error: "Account not found." });
+    }
+
+    const elapsed = user.accountChangeSentAt
+      ? Date.now() - user.accountChangeSentAt.getTime()
+      : VERIFICATION_RESEND_MS;
+    if (elapsed < VERIFICATION_RESEND_MS) {
+      const waitSeconds = Math.ceil((VERIFICATION_RESEND_MS - elapsed) / 1000);
+      return res.status(429).json({
+        error: `Please wait ${waitSeconds} seconds before requesting another code.`,
+      });
+    }
+
+    const code = String(randomInt(100000, 1000000));
+    const now = new Date();
+    user.accountChangeCodeHash = hashVerificationCode(code);
+    user.accountChangeExpiresAt = new Date(now.getTime() + VERIFICATION_TTL_MS);
+    user.accountChangeSentAt = now;
+    user.accountChangeAttempts = 0;
+    await user.save();
+
+    try {
+      await sendAccountChangeCodeEmail({ to: user.email, userName: user.name, code });
+    } catch (error) {
+      user.accountChangeSentAt = null;
+      await user.save();
+      console.error("Could not send account change OTP email:", error.message);
+      return res.status(503).json({
+        error: "We could not send the verification code right now. Please try again.",
+      });
+    }
+
+    return res.json({ sent: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post("/account-otp/verify-update", requireAuth, async (req, res, next) => {
+  try {
+    const code = String(req.body?.code || "").trim();
+    const rawNewEmail = req.body?.newEmail;
+    const rawNewPassword = req.body?.newPassword;
+
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: "Enter the six-digit verification code." });
+    }
+
+    const hasNewEmail = rawNewEmail !== undefined && String(rawNewEmail).trim() !== "";
+    const hasNewPassword = rawNewPassword !== undefined && String(rawNewPassword) !== "";
+    if (!hasNewEmail && !hasNewPassword) {
+      return res.status(400).json({ error: "Enter a new email address or a new password." });
+    }
+
+    const user = await User.findById(req.user._id).select(
+      "+accountChangeCodeHash +accountChangeExpiresAt +accountChangeAttempts +passwordHash"
+    );
+    if (!user || !user.accountChangeCodeHash) {
+      return res.status(400).json({ error: "This code is invalid or has expired. Request a new code." });
+    }
+    if (user.accountChangeAttempts >= VERIFICATION_MAX_ATTEMPTS) {
+      return res.status(429).json({ error: "Too many incorrect attempts. Request a new code to try again." });
+    }
+    if (!user.accountChangeExpiresAt || user.accountChangeExpiresAt.getTime() <= Date.now()) {
+      return res.status(400).json({ error: "This code has expired. Request a new code." });
+    }
+
+    const submittedHash = Buffer.from(hashVerificationCode(code), "hex");
+    const storedHash = Buffer.from(user.accountChangeCodeHash, "hex");
+    const isValid =
+      submittedHash.length === storedHash.length && timingSafeEqual(submittedHash, storedHash);
+    if (!isValid) {
+      user.accountChangeAttempts += 1;
+      await user.save();
+      return res.status(400).json({ error: "That code is incorrect. Check it and try again." });
+    }
+
+    if (hasNewEmail) {
+      const normalizedNewEmail = String(rawNewEmail).trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedNewEmail)) {
+        return res.status(400).json({ error: "Enter a valid new email address." });
+      }
+      if (normalizedNewEmail !== user.email) {
+        const existing = await User.exists({
+          email: normalizedNewEmail,
+          _id: { $ne: user._id },
+        });
+        if (existing) {
+          return res.status(409).json({ error: "An account with that email already exists." });
+        }
+        user.email = normalizedNewEmail;
+      }
+    }
+
+    if (hasNewPassword) {
+      const pwd = String(rawNewPassword);
+      if (pwd.length < 8) {
+        return res.status(400).json({ error: "Password must be at least 8 characters." });
+      }
+      user.passwordHash = await bcrypt.hash(pwd, 10);
+      user.tokenVersion = Number(user.tokenVersion || 0) + 1;
+    }
+
+    user.accountChangeCodeHash = undefined;
+    user.accountChangeExpiresAt = undefined;
+    user.accountChangeSentAt = undefined;
+    user.accountChangeAttempts = 0;
+    await user.save();
+
+    return res.json({
+      token: signToken(user),
+      user: sanitizeUser(user),
+    });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 router.get("/export", requireAuth, async (req, res, next) => {
