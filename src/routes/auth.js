@@ -271,43 +271,6 @@ function buildOAuthErrorRedirect({ mobileRedirect, returnTo, message }) {
   return `${returnTo}/login?oauthError=${encodeURIComponent(message)}`;
 }
 
-function sendMobileOAuthHandoff(res, targetUrl, isError = false) {
-  const safeJsonUrl = JSON.stringify(String(targetUrl || ""));
-  const safeHref = String(targetUrl || "")
-    .replace(/&/g, "&amp;")
-    .replace(/"/g, "&quot;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-  return res.status(200).type("html").send(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Returning to MngWell...</title>
-  <style>
-    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:#061331; color:#fff; display:flex; align-items:center; justify-content:center; min-height:100vh; padding:24px; text-align:center; }
-    .card { max-width:360px; width:100%; background:#071A42; border:1px solid rgba(255,255,255,0.12); border-radius:16px; padding:28px 20px; }
-    h1 { font-size:18px; margin:0 0 8px; }
-    p { font-size:14px; color:#CBD5E1; margin:0 0 20px; line-height:1.45; }
-    a.btn { display:inline-block; background:#1557E8; color:#fff; text-decoration:none; font-weight:600; font-size:15px; padding:12px 22px; border-radius:10px; }
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>${isError ? "Sign-In Issue" : "Sign-In Successful"}</h1>
-    <p>${isError ? "Returning to MngWell..." : "Opening MngWell app. Tap below if it does not open automatically."}</p>
-    <a class="btn" href="${safeHref}">Open MngWell</a>
-  </div>
-  <script>
-    (function () {
-      var target = ${safeJsonUrl};
-      window.location.replace(target);
-    })();
-  </script>
-</body>
-</html>`);
-}
-
 function resolveGoogleCallbackUrl(req) {
   const configured = (
     process.env.GOOGLE_CALLBACK_URLS ||
@@ -497,25 +460,19 @@ router.get("/google/callback", async (req, res) => {
 
     const appToken = signToken(user);
     if (mobileRedirect) {
-      return sendMobileOAuthHandoff(
-        res,
-        appendQueryParam(mobileRedirect, "token", appToken),
-        false
-      );
+      return res.redirect(appendQueryParam(mobileRedirect, "token", appToken));
     }
     return res.redirect(
       `${returnTo}/auth/google/callback?token=${encodeURIComponent(appToken)}`
     );
   } catch (err) {
-    const errorRedirect = buildOAuthErrorRedirect({
-      mobileRedirect,
-      returnTo,
-      message: err.message || "Google sign-in failed.",
-    });
-    if (mobileRedirect) {
-      return sendMobileOAuthHandoff(res, errorRedirect, true);
-    }
-    return res.redirect(errorRedirect);
+    return res.redirect(
+      buildOAuthErrorRedirect({
+        mobileRedirect,
+        returnTo,
+        message: err.message || "Google sign-in failed.",
+      })
+    );
   }
 });
 
