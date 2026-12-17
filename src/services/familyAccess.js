@@ -26,7 +26,8 @@ function familyUserIdentity(user) {
 export function isFamilyGroupOwner(group, user) {
   const { id, email } = familyUserIdentity(user);
   const ownerId = String(group?.ownerId?._id || group?.ownerId || "");
-  return ownerId === id || Boolean(group?.members?.some((member) =>
+  const ownerEmail = String(group?.ownerId?.email || "").trim().toLowerCase();
+  return ownerId === id || Boolean(email && ownerEmail === email) || Boolean(group?.members?.some((member) =>
     member.role === "owner" && member.status === "accepted" &&
     (String(member.userId?._id || member.userId) === id ||
       (email && String(member.email || "").trim().toLowerCase() === email))

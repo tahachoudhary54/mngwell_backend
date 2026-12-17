@@ -55,6 +55,17 @@ test("a verified owner email restores owner access when legacy user IDs differ",
   assert.equal(hasExplicitFamilyAccess({ group: legacyGroup, user: currentUser }), true);
 });
 
+test("a populated owner record restores owner access by verified email", () => {
+  const populatedGroup = { ...group, ownerId: { _id: otherId, email: "Owner@Example.Test" }, members: [] };
+  const currentUser = {
+    _id: new mongoose.Types.ObjectId(),
+    email: "owner@example.test",
+    emailVerified: true,
+  };
+
+  assert.equal(isFamilyGroupOwner(populatedGroup, currentUser), true);
+});
+
 test("joining a family group alone does not grant access to any item", () => {
   assert.equal(hasExplicitFamilyAccess({ group, userId: memberId }), false);
   assert.equal(hasExplicitFamilyAccess({ group, userId: otherId, memberIds: [otherId] }), false);

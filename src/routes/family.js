@@ -19,6 +19,19 @@ const idIsValid = (value) => mongoose.isValidObjectId(value);
 const memberAccepted = hasAcceptedFamilyMembership;
 const memberCanAccess = (group, memberIds, userId) => hasExplicitFamilyAccess({ group, memberIds, userId });
 
+async function requestingUserIsGroupOwner(group, user) {
+  if (isFamilyGroupOwner(group, user)) return true;
+  const email = user?.emailVerified !== false ? String(user?.email || "").trim().toLowerCase() : "";
+  const ownerId = group?.ownerId?._id || group?.ownerId;
+  if (!email || !ownerId) return false;
+  const owner = await User.findById(ownerId);
+  return Boolean(owner?.email && String(owner.email).trim().toLowerCase() === email);
+}
+
+async function requestingUserHasFamilyAccess(group, user) {
+  return memberAccepted(group, user) || requestingUserIsGroupOwner(group, user);
+}
+
 async function familyPlan(user) {
   const catalog = await PlanCatalog.findOne({}).lean();
   const plan = { ...(PLANS[user.planId] || PLANS.free), ...(catalog?.plans?.[user.planId] || {}) };
@@ -32,7 +45,7 @@ async function requireGroupOwner(req, res, groupId, { management = false } = {})
   if (!idIsValid(groupId)) { res.status(400).json({ error: "Invalid family group id." }); return null; }
   const group = await FamilyGroup.findById(groupId);
   if (!group) { res.status(404).json({ error: "Family group not found." }); return null; }
-  if (!isFamilyGroupOwner(group, req.user)) { res.status(403).json({ error: "Only the family group owner can manage this." }); return null; }
+  if (!(await requestingUserIsGroupOwner(group, req.user))) { res.status(403).json({ error: "Only the family group owner can manage this." }); return null; }
   if (management && !(await familyPlan(req.user)).familyFoldersAllowed) {
     res.status(403).json({ error: "An active Premium plan is required to manage the family group.", upgradeRequired: true, readOnly: true });
     return null;
@@ -65,10 +78,10 @@ router.get("/", async (req, res, next) => {
       ...(ownerEmail ? [{ members: { $elemMatch: { email: ownerEmail, role: "owner", status: "accepted" } } }] : []),
     ] }).populate("ownerId", "name email").lean();
     const plan = await familyPlan(req.user);
-    const results = groups.map((group) => {
+    const results = await Promise.all(groups.map(async (group) => {
       const invitation = group.members.find((m) => String(m.userId) === String(req.user._id) && m.status === "invited");
       const acceptedMembers = group.members.filter((m) => m.status === "accepted");
-      const isOwner = isFamilyGroupOwner(group, req.user);
+      const isOwner = await requestingUserIsGroupOwner(group, req.user);
       return {
         id: String(group._id), name: group.name, owner: group.ownerId,
         members: acceptedMembers.map((m) => ({ id: String(m.userId), email: m.email, role: m.role, acceptedAt: m.acceptedAt })),
@@ -77,7 +90,7 @@ router.get("/", async (req, res, next) => {
         isOwner, canManage: isOwner && plan.familyFoldersAllowed, readOnly: isOwner && !plan.familyFoldersAllowed,
         memberLimit: plan.familyMemberLimit, createdAt: group.createdAt,
       };
-    });
+    }));
     res.json({ groups: results, premiumActive: plan.familyFoldersAllowed, memberLimit: plan.familyMemberLimit });
   } catch (err) { next(err); }
 });
@@ -245,8 +258,8 @@ router.get("/groups/:groupId/folders", async (req, res, next) => {
   try {
     if (!idIsValid(req.params.groupId)) return res.status(400).json({ error: "Invalid family group id." });
     const group = await FamilyGroup.findById(req.params.groupId).lean();
-    if (!group || !memberAccepted(group, req.user)) return res.status(404).json({ error: "Family group not found." });
-    const isOwner = isFamilyGroupOwner(group, req.user);
+    if (!group || !(await requestingUserHasFamilyAccess(group, req.user))) return res.status(404).json({ error: "Family group not found." });
+    const isOwner = await requestingUserIsGroupOwner(group, req.user);
     const folders = await Folder.find({ familyGroupId: group._id, ...(isOwner ? { userId: req.user._id } : { sharedWithUserIds: req.user._id, isProtected: { $ne: true } }) }).select("name isProtected sharedWithUserIds createdAt").lean();
     res.json({ folders: folders.map((folder) => ({ id: String(folder._id), name: folder.name, protected: Boolean(folder.isProtected), memberIds: isOwner ? folder.sharedWithUserIds.map(String) : undefined })) });
   } catch (err) { next(err); }
@@ -256,9 +269,9 @@ router.post("/groups/:groupId/documents/:documentId/share", async (req, res, nex
   try {
     if (!idIsValid(req.params.groupId)) return res.status(400).json({ error: "Invalid family group id." });
     const group = await FamilyGroup.findById(req.params.groupId);
-    if (!group || !memberAccepted(group, req.user)) return res.status(404).json({ error: "Family group not found." });
+    if (!group || !(await requestingUserHasFamilyAccess(group, req.user))) return res.status(404).json({ error: "Family group not found." });
     if (!idIsValid(req.params.documentId)) return res.status(400).json({ error: "Invalid document id." });
-    const isOwner = isFamilyGroupOwner(group, req.user);
+    const isOwner = await requestingUserIsGroupOwner(group, req.user);
     if (!isOwner) {
       const owner = await User.findById(group.ownerId);
       if (!owner || !(await familyPlan(owner)).familyFoldersAllowed) {
@@ -290,8 +303,8 @@ router.delete("/groups/:groupId/documents/:documentId/share", async (req, res, n
     if (!idIsValid(req.params.groupId)) return res.status(400).json({ error: "Invalid family group id." });
     if (!idIsValid(req.params.documentId)) return res.status(400).json({ error: "Invalid document id." });
     const group = await FamilyGroup.findById(req.params.groupId);
-    if (!group || !memberAccepted(group, req.user)) return res.status(404).json({ error: "Family group not found." });
-    const isOwner = isFamilyGroupOwner(group, req.user);
+    if (!group || !(await requestingUserHasFamilyAccess(group, req.user))) return res.status(404).json({ error: "Family group not found." });
+    const isOwner = await requestingUserIsGroupOwner(group, req.user);
     const result = await FamilyDocumentShare.deleteOne({
       documentId: req.params.documentId,
       familyGroupId: group._id,
@@ -307,8 +320,8 @@ router.get("/groups/:groupId/documents", async (req, res, next) => {
   try {
     if (!idIsValid(req.params.groupId)) return res.status(400).json({ error: "Invalid family group id." });
     const group = await FamilyGroup.findById(req.params.groupId).lean();
-    if (!group || !memberAccepted(group, req.user)) return res.status(404).json({ error: "Family group not found." });
-    const isOwner = isFamilyGroupOwner(group, req.user);
+    if (!group || !(await requestingUserHasFamilyAccess(group, req.user))) return res.status(404).json({ error: "Family group not found." });
+    const isOwner = await requestingUserIsGroupOwner(group, req.user);
     const permittedFolders = await Folder.find({ familyGroupId: group._id, isProtected: { $ne: true }, ...(isOwner ? { userId: req.user._id } : { sharedWithUserIds: req.user._id }) }).lean();
     const folderIds = permittedFolders.map((folder) => folder._id);
     const directShares = isOwner
@@ -347,8 +360,8 @@ router.get("/groups/:groupId/expiries", async (req, res, next) => {
   try {
     if (!idIsValid(req.params.groupId)) return res.status(400).json({ error: "Invalid family group id." });
     const group = await FamilyGroup.findById(req.params.groupId).lean();
-    if (!group || !memberAccepted(group, req.user)) return res.status(404).json({ error: "Family group not found." });
-    const isOwner = isFamilyGroupOwner(group, req.user);
+    if (!group || !(await requestingUserHasFamilyAccess(group, req.user))) return res.status(404).json({ error: "Family group not found." });
+    const isOwner = await requestingUserIsGroupOwner(group, req.user);
     const folders = await Folder.find({ familyGroupId: group._id, isProtected: { $ne: true }, ...(isOwner ? { userId: req.user._id } : { sharedWithUserIds: req.user._id }) }).lean();
     const allowedIds = new Set(folders.map((f) => String(f._id)));
     const shares = isOwner
