@@ -46,7 +46,14 @@ app.get("/health", (_req, res) => {
 });
 
 app.use("/api", apiRateLimiter);
-app.use("/api/auth", authRateLimiter, authRoutes);
+app.use(
+  "/api/auth",
+  (req, res, next) => {
+    if (req.path.startsWith("/google/mobile-session")) return next();
+    return authRateLimiter(req, res, next);
+  },
+  authRoutes
+);
 app.use("/api/folders", folderRoutes);
 app.use("/api/documents", documentRoutes);
 app.use("/api/assistant", aiRateLimiter, assistantRoutes);

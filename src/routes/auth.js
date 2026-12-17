@@ -17,6 +17,20 @@ const VERIFICATION_TTL_MS = 10 * 60 * 1000;
 const VERIFICATION_RESEND_MS = 60 * 1000;
 const VERIFICATION_MAX_ATTEMPTS = 5;
 const VERIFICATION_SECRET = process.env.JWT_SECRET || "dev-mngwell-secret-change-me";
+const MOBILE_OAUTH_TTL_MS = 2 * 60 * 1000;
+const mobileOAuthSessions = new Map();
+
+function saveMobileOAuthSession(sessionId, payload) {
+  if (!sessionId || !/^[a-f0-9]{24,64}$/i.test(String(sessionId))) return;
+  const now = Date.now();
+  for (const [k, v] of mobileOAuthSessions.entries()) {
+    if (!v || v.expiresAt <= now) mobileOAuthSessions.delete(k);
+  }
+  mobileOAuthSessions.set(String(sessionId), {
+    ...payload,
+    expiresAt: now + MOBILE_OAUTH_TTL_MS,
+  });
+}
 
 function hashVerificationCode(code) {
   return createHmac("sha256", VERIFICATION_SECRET).update(String(code)).digest("hex");
@@ -312,12 +326,33 @@ function resolveGoogleCallbackUrl(req) {
   return fallback;
 }
 
+router.get("/google/mobile-session/:sessionId", (req, res) => {
+  const sessionId = String(req.params.sessionId || "").trim();
+  if (!/^[a-f0-9]{24,64}$/i.test(sessionId)) {
+    return res.status(400).json({ error: "Invalid mobile OAuth session id." });
+  }
+  const entry = mobileOAuthSessions.get(sessionId);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    mobileOAuthSessions.delete(sessionId);
+    return res.json({ status: "pending" });
+  }
+  mobileOAuthSessions.delete(sessionId);
+  if (entry.error) {
+    return res.json({ status: "error", error: entry.error });
+  }
+  return res.json({ status: "ready", token: entry.token });
+});
+
 router.get("/google", (req, res) => {
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const callbackUrl = resolveGoogleCallbackUrl(req);
   const returnTo = resolveSafeReturnOrigin(String(req.query.returnTo || ""));
   const mobileRedirect = resolveSafeMobileRedirect(req.query.mobileRedirect);
+  const rawSessionId = String(req.query.mobileSessionId || "").trim();
+  const mobileSessionId = /^[a-f0-9]{24,64}$/i.test(rawSessionId)
+    ? rawSessionId
+    : null;
 
   if (!clientId || !clientSecret) {
     return res.redirect(
@@ -330,8 +365,12 @@ router.get("/google", (req, res) => {
     );
   }
 
+  const statePayload = { returnTo };
+  if (mobileRedirect) statePayload.mobileRedirect = mobileRedirect;
+  if (mobileSessionId) statePayload.mobileSessionId = mobileSessionId;
+
   const state = jwt.sign(
-    mobileRedirect ? { returnTo, mobileRedirect } : { returnTo },
+    statePayload,
     VERIFICATION_SECRET,
     { expiresIn: "10m" }
   );
@@ -354,12 +393,16 @@ router.get("/google/callback", async (req, res) => {
   const { code, state, error } = req.query;
   let returnTo = "http://localhost:3000";
   let mobileRedirect = null;
+  let mobileSessionId = null;
 
   if (state) {
     try {
       const decoded = jwt.verify(String(state), VERIFICATION_SECRET);
       returnTo = resolveSafeReturnOrigin(decoded.returnTo);
       mobileRedirect = resolveSafeMobileRedirect(decoded.mobileRedirect);
+      if (decoded.mobileSessionId && /^[a-f0-9]{24,64}$/i.test(String(decoded.mobileSessionId))) {
+        mobileSessionId = String(decoded.mobileSessionId);
+      }
     } catch {
       return res.redirect(
         buildOAuthErrorRedirect({
@@ -372,11 +415,13 @@ router.get("/google/callback", async (req, res) => {
   }
 
   if (error || !code) {
+    const errMsg = "Google sign-in was cancelled or denied.";
+    if (mobileSessionId) saveMobileOAuthSession(mobileSessionId, { error: errMsg });
     return res.redirect(
       buildOAuthErrorRedirect({
         mobileRedirect,
         returnTo,
-        message: "Google sign-in was cancelled or denied.",
+        message: errMsg,
       })
     );
   }
@@ -459,6 +504,9 @@ router.get("/google/callback", async (req, res) => {
     }
 
     const appToken = signToken(user);
+    if (mobileSessionId) {
+      saveMobileOAuthSession(mobileSessionId, { token: appToken });
+    }
     if (mobileRedirect) {
       return res.redirect(appendQueryParam(mobileRedirect, "token", appToken));
     }
@@ -466,11 +514,15 @@ router.get("/google/callback", async (req, res) => {
       `${returnTo}/auth/google/callback?token=${encodeURIComponent(appToken)}`
     );
   } catch (err) {
+    const errMsg = err.message || "Google sign-in failed.";
+    if (mobileSessionId) {
+      saveMobileOAuthSession(mobileSessionId, { error: errMsg });
+    }
     return res.redirect(
       buildOAuthErrorRedirect({
         mobileRedirect,
         returnTo,
-        message: err.message || "Google sign-in failed.",
+        message: errMsg,
       })
     );
   }
