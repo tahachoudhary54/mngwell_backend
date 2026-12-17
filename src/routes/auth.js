@@ -326,6 +326,94 @@ function resolveGoogleCallbackUrl(req) {
   return fallback;
 }
 
+async function findOrCreateGoogleUser({ email, name, googleId }) {
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  let user = await User.findOne({ email: normalizedEmail });
+  if (user) {
+    if (user.status === "suspended") {
+      return { user: null, suspended: true };
+    }
+    if (!user.googleId && googleId) user.googleId = String(googleId);
+    if (user.emailVerified === false) user.emailVerified = true;
+    await user.save();
+    return { user, suspended: false };
+  }
+
+  user = await User.create({
+    name: String(name || normalizedEmail.split("@")[0]).trim(),
+    email: normalizedEmail,
+    authProvider: "google",
+    googleId: String(googleId || ""),
+    planId: "free",
+    role: "user",
+    emailVerified: true,
+    termsAcceptedVersion: TERMS_VERSION,
+    termsEffectiveDate: TERMS_EFFECTIVE_DATE,
+    termsAcceptedAt: new Date(),
+  });
+
+  await Folder.create({
+    userId: user._id,
+    name: "Personal Records",
+    scope: "personal",
+  });
+
+  return { user, suspended: false };
+}
+
+router.post("/google/mobile", async (req, res, next) => {
+  try {
+    const idToken = String(req.body?.idToken || "").trim();
+    if (!idToken) {
+      return res.status(400).json({ error: "Google ID token is required." });
+    }
+
+    const tokenInfoRes = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
+    );
+    const info = await tokenInfoRes.json();
+    if (!tokenInfoRes.ok || !info?.email) {
+      return res.status(401).json({ error: "Invalid or expired Google ID token." });
+    }
+
+    const allowedAudiences = new Set(
+      [
+        process.env.GOOGLE_CLIENT_ID,
+        process.env.GOOGLE_ANDROID_CLIENT_ID,
+        process.env.GOOGLE_IOS_CLIENT_ID,
+        "472312441710-k0s2782m0v3q6c9ih0fjuq7dtokrlpn5.apps.googleusercontent.com",
+      ]
+        .map((v) => String(v || "").trim())
+        .filter(Boolean)
+    );
+
+    if (allowedAudiences.size > 0 && !allowedAudiences.has(String(info.aud || "").trim())) {
+      return res.status(401).json({ error: "Google token audience mismatch." });
+    }
+
+    if (info.email_verified !== true && info.email_verified !== "true") {
+      return res.status(401).json({ error: "Google email address is not verified." });
+    }
+
+    const { user, suspended } = await findOrCreateGoogleUser({
+      email: info.email,
+      name: info.name,
+      googleId: info.sub,
+    });
+
+    if (suspended) {
+      return res.status(403).json({ error: "This account is suspended." });
+    }
+
+    return res.json({
+      token: signToken(user),
+      user: sanitizeUser(user),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 router.get("/google/mobile-session/:sessionId", (req, res) => {
   const sessionId = String(req.params.sessionId || "").trim();
   if (!/^[a-f0-9]{24,64}$/i.test(sessionId)) {
@@ -468,39 +556,19 @@ router.get("/google/callback", async (req, res) => {
       throw new Error("Could not read your Google email address.");
     }
 
-    const normalizedEmail = String(profile.email).trim().toLowerCase();
-    let user = await User.findOne({ email: normalizedEmail });
-
-    if (user) {
-      if (user.status === "suspended") {
-        return res.redirect(
-          `${returnTo}/login?oauthError=${encodeURIComponent(
-            "This account is suspended."
-          )}`
-        );
-      }
-      if (!user.googleId) user.googleId = String(profile.id);
-      if (user.emailVerified === false) user.emailVerified = true;
-      await user.save();
-    } else {
-      user = await User.create({
-        name: String(profile.name || normalizedEmail.split("@")[0]).trim(),
-        email: normalizedEmail,
-        authProvider: "google",
-        googleId: String(profile.id),
-        planId: "free",
-        role: "user",
-        emailVerified: true,
-        termsAcceptedVersion: TERMS_VERSION,
-        termsEffectiveDate: TERMS_EFFECTIVE_DATE,
-        termsAcceptedAt: new Date(),
-      });
-
-      await Folder.create({
-        userId: user._id,
-        name: "Personal Records",
-        scope: "personal",
-      });
+    const { user, suspended } = await findOrCreateGoogleUser({
+      email: profile.email,
+      name: profile.name,
+      googleId: profile.id,
+    });
+    if (suspended) {
+      return res.redirect(
+        buildOAuthErrorRedirect({
+          mobileRedirect,
+          returnTo,
+          message: "This account is suspended.",
+        })
+      );
     }
 
     const appToken = signToken(user);
