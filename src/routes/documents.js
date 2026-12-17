@@ -23,6 +23,7 @@ import {
   sendExpiryReminderEmail,
 } from "../config/email.js";
 import { dispatchDueReminderForDocument } from "../services/expiryReminders.js";
+import { ocrRateLimiter } from "../middleware/rateLimiter.js";
 
 const router = Router();
 
@@ -32,7 +33,7 @@ const upload = multer({
 });
 
 // Stateless OCR preview endpoint (never saves to DB or Cloudinary)
-router.post("/ocr", upload.single("file"), async (req, res, next) => {
+router.post("/ocr", ocrRateLimiter, upload.single("file"), async (req, res, next) => {
   try {
     let rawText = String(req.body?.rawText || "").trim();
     const fileName = String(

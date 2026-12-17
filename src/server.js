@@ -13,10 +13,17 @@ import notificationRoutes from "./routes/notifications.js";
 import whatsappAdminRoutes from "./routes/whatsappAdmin.js";
 import securityRoutes from "./routes/security.js";
 import warrantyClaimRoutes from "./routes/warrantyClaims.js";
+import {
+  aiRateLimiter,
+  apiRateLimiter,
+  authRateLimiter,
+  supportRateLimiter,
+} from "./middleware/rateLimiter.js";
 import { startExpiryReminderScheduler } from "./services/expiryReminders.js";
 import { initWhatsApp, shutdownWhatsApp } from "./services/whatsapp.js";
 
 const app = express();
+app.set("trust proxy", 1);
 const PORT = Number(process.env.PORT || 4000);
 const CORS_ORIGINS = new Set(
   (process.env.CORS_ORIGIN || "http://localhost:3000,https://mngwell.xyz")
@@ -32,20 +39,21 @@ app.use(cors({
   },
   credentials: true,
 }));
-app.use(express.json());
+app.use(express.json({ limit: "2mb" }));
 
 app.get("/health", (_req, res) => {
   res.json({ status: "ok", service: "mngwell_backend" });
 });
 
-app.use("/api/auth", authRoutes);
+app.use("/api", apiRateLimiter);
+app.use("/api/auth", authRateLimiter, authRoutes);
 app.use("/api/folders", folderRoutes);
 app.use("/api/documents", documentRoutes);
-app.use("/api/assistant", assistantRoutes);
+app.use("/api/assistant", aiRateLimiter, assistantRoutes);
 app.use("/api/plans", planRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/admin/whatsapp", whatsappAdminRoutes);
-app.use("/api/support", supportRoutes);
+app.use("/api/support", supportRateLimiter, supportRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/security", securityRoutes);
 app.use("/api/warranty-claims", warrantyClaimRoutes);

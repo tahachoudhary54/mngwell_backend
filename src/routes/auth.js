@@ -71,14 +71,8 @@ router.post("/signup", async (req, res, next) => {
       return res.status(400).json({ error: "A valid email address is required." });
     }
     const normalizedPhone = String(phone || "").trim();
-    const phoneDigits = normalizedPhone.replace(/\D/g, "");
-    if (
-      normalizedPhone &&
-      (!/^[+\d\s().-]+$/.test(normalizedPhone) ||
-        phoneDigits.length < 7 ||
-        phoneDigits.length > 15)
-    ) {
-      return res.status(400).json({ error: "Please enter a valid phone number." });
+    if (normalizedPhone && !/^\d{10}$/.test(normalizedPhone)) {
+      return res.status(400).json({ error: "Phone number must be exactly 10 digits." });
     }
     if (!password || String(password).length < 8) {
       return res

@@ -15,6 +15,8 @@ import {
   generateWarrantyClaimLetter,
   resolveManufacturerSupport,
 } from "../services/warrantyClaimAi.js";
+import { aiRateLimiter } from "../middleware/rateLimiter.js";
+import { isValidIsoDate } from "../middleware/validate.js";
 
 const ACTIVE_DRAFT_STATUSES = ["Draft", "Ready to Submit"];
 const WARRANTY_DOC_PATTERN =
@@ -142,7 +144,7 @@ export function createWarrantyClaimsRouter() {
   });
 
   // POST /api/warranty-claims/assess — AI warranty assessment + checklist + portal
-  router.post("/assess", async (req, res, next) => {
+  router.post("/assess", aiRateLimiter, async (req, res, next) => {
     try {
       const {
         documentId,
@@ -155,6 +157,12 @@ export function createWarrantyClaimsRouter() {
 
       if (!documentId || !mongoose.Types.ObjectId.isValid(documentId)) {
         return res.status(400).json({ error: "Valid documentId is required." });
+      }
+      if (purchaseDate && !isValidIsoDate(String(purchaseDate).slice(0, 10))) {
+        return res.status(400).json({ error: "Purchase date must be in YYYY-MM-DD format." });
+      }
+      if (String(issueDescription || "").length > 4000) {
+        return res.status(400).json({ error: "Issue description must be 4000 characters or fewer." });
       }
 
       const doc = await Document.findOne({
@@ -208,7 +216,7 @@ export function createWarrantyClaimsRouter() {
   });
 
   // POST /api/warranty-claims/letter — generate editable AI claim letter
-  router.post("/letter", async (req, res, next) => {
+  router.post("/letter", aiRateLimiter, async (req, res, next) => {
     try {
       const {
         documentId,
@@ -277,6 +285,15 @@ export function createWarrantyClaimsRouter() {
 
       if (!CLAIM_STATUSES.includes(status)) {
         return res.status(400).json({ error: "Invalid claim status." });
+      }
+      if (purchaseDate && !isValidIsoDate(String(purchaseDate).slice(0, 10))) {
+        return res.status(400).json({ error: "Purchase date must be in YYYY-MM-DD format." });
+      }
+      if (String(issueDescription || "").length > 4000) {
+        return res.status(400).json({ error: "Issue description must be 4000 characters or fewer." });
+      }
+      if (String(claimLetter || "").length > 15000) {
+        return res.status(400).json({ error: "Claim letter must be 15000 characters or fewer." });
       }
       if (status === "Submitted" && confirmSubmit !== true) {
         return res.status(400).json({
