@@ -24,6 +24,7 @@ const documentSchema = new mongoose.Schema(
     confirmed: { type: Boolean, default: false },
     extractedFields: {
       fullName: { type: String },
+      careOf: { type: String },
       address: { type: String },
       vehicleNumber: { type: String },
       documentNumber: { type: String },

@@ -2,6 +2,7 @@ import { Router } from "express";
 import { User } from "../models/User.js";
 import { Invoice } from "../models/Invoice.js";
 import { requireAdmin, requireAuth } from "../middleware/auth.js";
+import { getNormalizedRenewalGuides } from "../services/renewalGuidanceService.js";
 import { INDIA_RENEWAL_GUIDES, PLANS } from "../config/plans.js";
 import { isResendConfigured, sendInvoiceEmail } from "../config/email.js";
 import { PlanCatalog } from "../models/PlanCatalog.js";
@@ -161,7 +162,9 @@ router.get("/", async (_req, res, next) => {
 router.get("/renewal-guides", async (_req, res, next) => {
   try {
     const guides = await RenewalGuide.find({ published: true, archivedAt: null }).sort({ title: 1 }).lean();
-    if (guides.length) return res.json({ guides: guides.map((guide) => ({ ...guide, id: guide.slug, officialUrl: guide.officialLinks?.[0]?.url, lastUpdated: guide.lastVerifiedAt, steps: guide.steps.map((step) => step.text) })) });
+    if (guides.length) {
+      return res.json({ guides: getNormalizedRenewalGuides(guides) });
+    }
     return res.json({ guides: INDIA_RENEWAL_GUIDES });
   } catch (err) { return next(err); }
 });

@@ -13,11 +13,62 @@ function calculateAgeFromDob(isoDob) {
   return age >= 0 && age <= 125 ? age : null;
 }
 
+const CARE_OF_MARKER = /^(?:c\s*\/\s*o|c\.o\.?|co(?=:|$)|care\s+of)(?=\s|:|-|$)\s*[:\-]?\s*/i;
+
+export function separateCareOfFromAddress(rawAddress, existingCareOf = "") {
+  const postalLines = [];
+  let extractedCareOf = "";
+  for (const rawLine of String(rawAddress || "").split(/\r?\n/)) {
+    const line = rawLine.trim().replace(/^address\s*[:\-]?\s*/i, "");
+    if (!line) continue;
+    const marker = line.match(CARE_OF_MARKER);
+    if (!marker) {
+      postalLines.push(line);
+      continue;
+    }
+
+    const remainder = line.slice(marker[0].length).trim();
+    const boundary = remainder.search(/[,;]/);
+    const digitBoundary = remainder.search(/\s+\d/);
+    const end = boundary >= 0
+      ? boundary
+      : digitBoundary >= 0
+      ? digitBoundary
+      : remainder.length;
+    const person = remainder.slice(0, end).trim().replace(/[,:;\s]+$/, "");
+    if (!extractedCareOf && person) extractedCareOf = person;
+    const postalRemainder = remainder.slice(end).replace(/^[,;\s]+/, "").trim();
+    if (postalRemainder) postalLines.push(postalRemainder);
+  }
+  return {
+    careOf: String(existingCareOf || extractedCareOf).trim(),
+    address: postalLines.join(", ").trim(),
+  };
+}
+
+function extractAddressBlock(ocrText) {
+  const lines = String(ocrText || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const start = lines.findIndex((line) =>
+    /^(?:address|addr)\b/i.test(line) || CARE_OF_MARKER.test(line)
+  );
+  if (start < 0) return "";
+  const block = [];
+  for (const line of lines.slice(start, start + 4)) {
+    if (block.length > 0 && /^(?:dob|date\s+of\s+birth|gender|sex|uid|aadhaar\s+no|mobile)\b/i.test(line)) break;
+    block.push(line);
+    if (/\b\d{6}\b/.test(line)) break;
+  }
+  return block.join("\n");
+}
+
 export function normalizeParsedPayload(parsed) {
+  const ocrText = String(parsed.ocrText || "").trim();
   const dateOfBirth = /^\d{4}-\d{2}-\d{2}$/.test(parsed.dateOfBirth || "")
     ? parsed.dateOfBirth
     : "";
-  const ocrText = String(parsed.ocrText || "").trim();
   const { expiryDate, expiryCalculation } = resolveExpiryDate({
     explicitExpiryDate: parsed.expiryDate || "",
     startDate: parsed.startDate || "",
@@ -26,16 +77,40 @@ export function normalizeParsedPayload(parsed) {
     ocrText,
   });
 
+  let fullName = String(parsed.fullName || "").trim();
+  const ocrAddress = separateCareOfFromAddress(extractAddressBlock(ocrText));
+  const careOfName = ocrAddress.careOf;
+  if (careOfName && fullName.toLowerCase() === careOfName.toLowerCase()) {
+    const explicitHolderName = ocrText.match(
+      /(?:^|\n)\s*(?:name|holder|insured\s*name)\s*[:\-]\s*([^\n]+)/i
+    )?.[1]?.trim();
+    fullName = explicitHolderName && explicitHolderName.toLowerCase() !== careOfName.toLowerCase()
+      ? explicitHolderName
+      : "";
+  }
+
+  const parsedAddress = String(parsed.address || "").trim();
+  const normalizedAddress = separateCareOfFromAddress(
+    parsedAddress,
+    String(ocrAddress.careOf || careOfName || "").trim()
+  );
+  const address = normalizedAddress.address || ocrAddress.address;
+  const parsedCareOfIsMarked = Boolean(
+    CARE_OF_MARKER.test(parsedAddress) || ocrAddress.careOf
+  );
+  const careOf = normalizedAddress.careOf || (parsedCareOfIsMarked ? String(parsed.careOf || "").trim() : "");
+
   return {
     title: String(parsed.title || "").trim(),
     docType: String(parsed.docType || "").trim(),
     rawText: ocrText,
     expiryCalculation,
     fields: {
-      fullName: String(parsed.fullName || "").trim(),
+      fullName,
+      careOf,
       dateOfBirth,
       age: calculateAgeFromDob(dateOfBirth),
-      address: String(parsed.address || "").trim(),
+      address,
       documentNumber: String(parsed.documentNumber || "").trim(),
       vehicleNumber: String(parsed.vehicleNumber || "").trim(),
       expiryDate,
@@ -57,6 +132,9 @@ Rules:
 - Extract startDate only for an explicit membership start, activation, or valid-from date.
 - Extract paidDate for an explicit paid date, payment date, or receipt payment Date (do NOT use Due Date, DOB, or generic Invoice Date).
 - Extract duration when a clear membership/plan/warranty validity period or frequency is printed or handwritten (e.g. "12 months", "1 year", "yearly" -> "1 year", "half-yearly" -> "6 months", "quarterly" -> "3 months", "90 days").
+- C/O, C.O., CO, or "Care of" followed by a person's name is a relationship line, not the document holder's name. Apply this rule to any supported document that uses this notation.
+- Return the C/O / C.O. / CO: / Care Of person's name in the separate "careOf" field. Exclude the C/O line and person's name from the postal "address" field; retain the actual postal address there.
+- Extract fullName only from an explicit holder/name field or other clear holder identity text. If the holder cannot be distinguished from a C/O person, leave fullName empty rather than guessing.
 - Do NOT return age; it will be calculated from dateOfBirth.
 - Put a clean plain-text transcript of all clearly readable labels and text lines in "ocrText" (or "" if unavailable).
 
@@ -65,6 +143,7 @@ JSON keys required:
   "title": "",
   "docType": "",
   "fullName": "",
+  "careOf": "",
   "dateOfBirth": "",
   "address": "",
   "documentNumber": "",

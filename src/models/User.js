@@ -51,6 +51,9 @@ const userSchema = new mongoose.Schema(
       email: { type: Boolean, default: true },
       inApp: { type: Boolean, default: true },
     },
+    preferences: {
+      language: { type: String, enum: ["en", "hi", "mr"], default: "en" },
+    },
     termsAcceptedVersion: { type: String, required: true },
     termsEffectiveDate: { type: String, required: true },
     termsAcceptedAt: { type: Date, required: true },

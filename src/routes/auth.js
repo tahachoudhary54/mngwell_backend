@@ -65,6 +65,7 @@ function sanitizeUser(user) {
     role: user.role,
     status: user.status || "active",
     phone: user.phone || "",
+    preferences: { language: ["en", "hi", "mr"].includes(user.preferences?.language) ? user.preferences.language : "en" },
     hasSecurityPassword: Boolean(user.securityPasswordSetAt),
     securityPasswordSetAt: user.securityPasswordSetAt || null,
     termsAcceptedVersion: user.termsAcceptedVersion,
@@ -563,6 +564,20 @@ router.patch("/me", requireAuth, async (req, res, next) => {
     if (phone !== undefined) {
       req.user.phone = String(phone).trim();
     }
+    await req.user.save();
+    return res.json({ user: sanitizeUser(req.user) });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.patch("/me/preferences", requireAuth, async (req, res, next) => {
+  try {
+    const language = String(req.body?.language || "").trim();
+    if (!["en", "hi", "mr"].includes(language)) {
+      return res.status(400).json({ error: "Choose English, Hindi, or Marathi." });
+    }
+    req.user.set("preferences.language", language);
     await req.user.save();
     return res.json({ user: sanitizeUser(req.user) });
   } catch (err) {

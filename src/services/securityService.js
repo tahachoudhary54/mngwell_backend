@@ -242,6 +242,43 @@ export function signFolderUnlockToken(user, folderId) {
   };
 }
 
+const ASSISTANT_FOLDER_GRANT_TTL_SECONDS = 60;
+
+export function signAssistantFolderGrant(user, folderId, aiSessionJti) {
+  return jwt.sign(
+    {
+      sub: String(user._id),
+      purpose: "assistant_folder_grant",
+      folderId: String(folderId),
+      aiSessionJti: String(aiSessionJti),
+      secVer: Number(user.securityPasswordVersion || 0),
+    },
+    SECURITY_TOKEN_SECRET,
+    { expiresIn: ASSISTANT_FOLDER_GRANT_TTL_SECONDS }
+  );
+}
+
+export function verifyAssistantFolderGrant(
+  token,
+  user,
+  folderId,
+  aiSessionJti
+) {
+  if (!token || !user || !folderId || !aiSessionJti) return false;
+  try {
+    const payload = jwt.verify(String(token), SECURITY_TOKEN_SECRET);
+    return (
+      payload.purpose === "assistant_folder_grant" &&
+      String(payload.sub) === String(user._id) &&
+      String(payload.folderId) === String(folderId) &&
+      String(payload.aiSessionJti) === String(aiSessionJti) &&
+      Number(payload.secVer || 0) === Number(user.securityPasswordVersion || 0)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function verifyFolderUnlockToken(token, user, expectedFolderId = null) {
   if (!token || !user) return null;
   try {

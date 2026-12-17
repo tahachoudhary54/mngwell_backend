@@ -2,17 +2,30 @@ import { Router } from "express";
 import { Document } from "../models/Document.js";
 import { Folder } from "../models/Folder.js";
 import { RenewalGuide } from "../models/RenewalGuide.js";
+import { SecurityLog } from "../models/SecurityLog.js";
 import { requireAuth } from "../middleware/auth.js";
 import { INDIA_RENEWAL_GUIDES } from "../config/plans.js";
 import {
+  extractUnlockedFolderIds,
   recordSecurityLog,
+  signAssistantFolderGrant,
   verifyAiAccessToken,
 } from "../services/securityService.js";
 import {
   answerNonProtectedIntent,
-  classifyAssistantQuestion,
+  classifyIntentSemantically,
   generateDocumentIntelligenceResponse,
+  generateNonProtectedResponse,
+  generateSecurityInspectionResponse,
+  retrieveRelevantDocuments,
 } from "../services/documentIntelligence.js";
+import {
+  resolveLanguagePreference,
+  sanitizeConversationHistory,
+  translateAssistantAnswer,
+  normalizeAssistantResponse,
+} from "../services/llmClient.js";
+import { getNormalizedRenewalGuides } from "../services/renewalGuidanceService.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -24,27 +37,61 @@ router.post("/ask", async (req, res, next) => {
       return res.status(400).json({ error: "Please enter a question." });
     }
 
-    // Step 1: Classify question BEFORE accessing or querying any personal documents.
-    const classification = classifyAssistantQuestion(q);
+    const history = sanitizeConversationHistory(req.body?.history);
+
+    // Step 1: Classify question semantically BEFORE accessing or querying any personal documents.
+    const classification = await classifyIntentSemantically(q, history);
+    // Use the current-turn language selected by semantic intent resolution first.
+    // The account preference is only a fallback; it must not override the language
+    // the user is speaking in this message.
+    const responseLanguage = classification.semanticUnderstanding?.responseLanguage
+      ? classification.languagePreference
+      : resolveLanguagePreference(
+          q,
+          history,
+          req.user.preferences?.language || "en"
+        );
+
+    if (classification.intent === "clarification") {
+      const clarification = answerNonProtectedIntent(q, classification, INDIA_RENEWAL_GUIDES, history);
+      if (responseLanguage && clarification?.answer) {
+        clarification.answer = await translateAssistantAnswer(
+          clarification.answer,
+          responseLanguage
+        );
+      }
+      return res.json(normalizeAssistantResponse(clarification));
+    }
 
     if (!classification.requiresDocumentAccess) {
-      if (classification.intent === "general_renewal_guide") {
+      const needsPublicGuides =
+        classification.intent === "general_procedural_guidance" ||
+        classification.intent === "general_renewal_guide";
+      let guides = INDIA_RENEWAL_GUIDES;
+      if (needsPublicGuides) {
         const dbGuides = await RenewalGuide.find({
           published: true,
           archivedAt: null,
         }).lean();
-        const guides = dbGuides.length
-          ? dbGuides.map((g) => ({
-              id: g.slug,
-              title: g.title,
-              authority: g.authority,
-              officialUrl: g.officialLinks?.[0]?.url || null,
-              steps: (g.steps || []).map((s) => s.text || s),
-            }))
-          : INDIA_RENEWAL_GUIDES;
-        return res.json(answerNonProtectedIntent(q, classification, guides));
+        if (dbGuides.length) {
+          guides = getNormalizedRenewalGuides(dbGuides);
+        }
       }
-      return res.json(answerNonProtectedIntent(q, classification, INDIA_RENEWAL_GUIDES));
+      const result = await generateNonProtectedResponse({
+        question: q,
+        classification,
+        history,
+        guides,
+        preferredLanguage: req.user.preferences?.language || "en",
+      });
+      if (responseLanguage && result?.answer) {
+        result.answer = await translateAssistantAnswer(
+          result.answer,
+          responseLanguage,
+          classification.userProvidedValues || []
+        );
+      }
+      return res.json(normalizeAssistantResponse(result));
     }
 
     // Step 2: Require security password setup & valid short-lived authorization token.
@@ -87,21 +134,153 @@ router.post("/ask", async (req, res, next) => {
       });
     }
 
-    // Step 3: Only after successful backend authorization, fetch user's documents.
-    const [activeDocs, folders, dbGuides] = await Promise.all([
+    // Step 3: Only after successful backend authorization, handle personal security inspection or document retrieval.
+    if (classification.intent === "personal_security_inspection") {
+      const [folders, securityLogs] = await Promise.all([
+        Folder.find({ userId: req.user._id }).select("name scope isProtected").lean(),
+        SecurityLog.find({ userId: req.user._id }).sort({ createdAt: -1 }).limit(15).lean(),
+      ]);
+      const unlockedFolderIds = extractUnlockedFolderIds(req, req.user);
+      await recordSecurityLog({
+        userId: req.user._id,
+        eventType: "ai_document_query_executed",
+        status: "success",
+        targetType: "ai_assistant",
+        req,
+        details: "Authorized AI security inspection query executed.",
+      });
+      const inspectionResult = await generateSecurityInspectionResponse({
+        question: q,
+        folders,
+        unlockedFolderIds,
+        userSecuritySummary: {
+          email: req.user.email,
+          hasSecurityPassword: Boolean(req.user.securityPasswordSetAt),
+          hasRecoveryKey: Boolean(req.user.securityRecoveryKeyCreatedAt),
+          aiSessionDurationSeconds: Number(req.user.aiSessionDurationSeconds || 300),
+        },
+        securityLogs,
+        history,
+      });
+      if (responseLanguage && inspectionResult?.answer) {
+        const protectedValues = [req.user.name, req.user.email].filter(Boolean);
+        inspectionResult.answer = await translateAssistantAnswer(
+          inspectionResult.answer,
+          responseLanguage,
+          protectedValues
+        );
+      }
+      return res.json(normalizeAssistantResponse(inspectionResult));
+    }
+
+    const folders = await Folder.find({ userId: req.user._id })
+      .select("name scope isProtected")
+      .lean();
+    const unlockedFolderIds = extractUnlockedFolderIds(req, req.user);
+    const requiresCompleteFolderAccess =
+      [
+        "document_count",
+        "expired_document_count",
+        "document_list",
+        "expired_document_list",
+      ].includes(classification.subIntent) ||
+      (classification.subIntent === "expiry_check" &&
+        Boolean(classification.resolvedFollowUpTopic) &&
+        !classification.documentCategory);
+    if (requiresCompleteFolderAccess) {
+      const foldersNeedingAccess = folders.filter(
+        (folder) => folder.isProtected && !unlockedFolderIds.has(String(folder._id))
+      );
+      if (foldersNeedingAccess.length > 0) {
+        const lockedFolders = foldersNeedingAccess.map((folder) => ({
+          id: String(folder._id),
+          grantToken: signAssistantFolderGrant(
+            req.user,
+            folder._id,
+            tokenCheck.payload.jti
+          ),
+        }));
+        await recordSecurityLog({
+          userId: req.user._id,
+          eventType: "protected_api_access_blocked",
+          status: "blocked",
+          targetType: "folder",
+          req,
+          details: `AI access skipped for ${lockedFolders.length} locked protected folder(s) during a complete account document query.`,
+        });
+        return res.json(normalizeAssistantResponse({
+          answer: "I’m securely authorizing access to your protected folders so I can answer your question.",
+          sources: [],
+          lockedFolders,
+          requiresDocumentAccess: true,
+        }));
+      }
+    }
+
+    const [activeDocs, dbGuides] = await Promise.all([
       Document.find({ userId: req.user._id, status: "active" }).lean(),
-      Folder.find({ userId: req.user._id }).select("name scope isProtected").lean(),
       RenewalGuide.find({ published: true, archivedAt: null }).lean(),
     ]);
 
+    const lockedFolderMap = new Map(
+      folders
+        .filter((f) => f.isProtected && !unlockedFolderIds.has(String(f._id)))
+        .map((f) => [String(f._id), f])
+    );
+
+    const accessibleDocs = activeDocs.filter(
+      (doc) => !lockedFolderMap.has(String(doc.folderId))
+    );
+
+    if (lockedFolderMap.size > 0) {
+      const potentialLockedMatches = retrieveRelevantDocuments(q, activeDocs, folders, history, classification).filter(
+        (doc) => lockedFolderMap.has(String(doc.folderId))
+      );
+      const accessibleMatches = retrieveRelevantDocuments(q, accessibleDocs, folders, history, classification);
+
+      if (
+        potentialLockedMatches.length > 0 &&
+        (classification.subIntent === "document_count" || accessibleMatches.length === 0)
+      ) {
+        const lockedFolders = [
+          ...new Map(
+            potentialLockedMatches.map((doc) => {
+              const folder = lockedFolderMap.get(String(doc.folderId));
+              return [
+                String(folder._id),
+                {
+                  id: String(folder._id),
+                  grantToken: signAssistantFolderGrant(
+                    req.user,
+                    folder._id,
+                    tokenCheck.payload.jti
+                  ),
+                },
+              ];
+            })
+          ).values(),
+        ];
+
+        await recordSecurityLog({
+          userId: req.user._id,
+          eventType: "protected_api_access_blocked",
+          status: "blocked",
+          targetType: "folder",
+          req,
+          details: `AI access skipped for ${lockedFolders.length} locked protected folder(s).`,
+        });
+
+        return res.json(normalizeAssistantResponse({
+          answer: "I’m securely authorizing access to the matching protected folder so I can answer your question.",
+          sources: [],
+          lockedFolders,
+          requiresDocumentAccess: true,
+        }));
+      }
+    }
+
     const guides = dbGuides.length
-      ? dbGuides.map((g) => ({
-          id: g.slug,
-          title: g.title,
-          authority: g.authority,
-          officialUrl: g.officialLinks?.[0]?.url || null,
-          steps: (g.steps || []).map((s) => s.text || s),
-        }))
+      ? getNormalizedRenewalGuides(dbGuides)
       : INDIA_RENEWAL_GUIDES;
 
     await recordSecurityLog({
@@ -110,20 +289,36 @@ router.post("/ask", async (req, res, next) => {
       status: "success",
       targetType: "ai_assistant",
       req,
-      details: `Authorized AI query executed across ${activeDocs.length} active document(s).`,
+      details: `Authorized AI query executed across ${accessibleDocs.length} accessible active document(s).`,
     });
 
     const result = await generateDocumentIntelligenceResponse({
       question: q,
-      documents: activeDocs,
+      documents: accessibleDocs,
       folders,
       renewalGuides: guides,
+      history,
+      preferredLanguage: req.user.preferences?.language || "en",
+      intentResolution: classification,
     });
 
-    return res.json({
+    if (responseLanguage && result?.answer) {
+      const protectedValues = accessibleDocs.flatMap((doc) => [
+        doc.title,
+        ...Object.values(doc.extractedFields || {}).filter((value) => typeof value === "string"),
+        doc.expiryDate ? new Date(doc.expiryDate).toISOString().slice(0, 10) : "",
+      ]).filter(Boolean);
+      result.answer = await translateAssistantAnswer(
+        result.answer,
+        responseLanguage,
+        protectedValues
+      );
+    }
+
+    return res.json(normalizeAssistantResponse({
       ...result,
       requiresDocumentAccess: true,
-    });
+    }));
   } catch (err) {
     return next(err);
   }

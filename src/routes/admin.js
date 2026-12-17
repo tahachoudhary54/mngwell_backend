@@ -375,22 +375,28 @@ router.put("/plans", async (req, res, next) => {
 
 async function ensureGuides() {
   if (await RenewalGuide.countDocuments()) return;
-  const oldGuides = INDIA_RENEWAL_GUIDES.map((guide) => ({
+  const seedGuides = INDIA_RENEWAL_GUIDES.map((guide) => ({
     slug: guide.id,
     title: guide.title,
-    category: guide.id,
+    category: guide.category || guide.id,
     authority: guide.authority,
-    steps: guide.steps.map((text) => ({ text })),
-    officialLinks: [{ label: "Official portal", url: guide.officialUrl }],
-    lastVerifiedAt: guide.lastUpdated ? new Date(guide.lastUpdated) : null,
-    published: Boolean(guide.lastUpdated && guide.officialUrl),
+    jurisdiction: guide.jurisdiction || "",
+    steps: (guide.governmentSteps || guide.steps || []).map((s) =>
+      typeof s === "string"
+        ? { text: s, mandatory: true }
+        : { text: s.text, mandatory: s.mandatory !== false, condition: s.condition || "" }
+    ),
+    requiredDocuments: guide.requiredDocuments || [],
+    conditionalRequirements: guide.conditionalRequirements || [],
+    mngwellActions: guide.mngwellActions || [],
+    officialLinks: [
+      ...(guide.officialUrl ? [{ label: guide.authority || "Official portal", url: guide.officialUrl }] : []),
+      ...(guide.additionalSources || []),
+    ],
+    lastVerifiedAt: guide.lastVerifiedAt ? new Date(guide.lastVerifiedAt) : null,
+    published: Boolean(guide.lastVerifiedAt && guide.officialUrl),
   }));
-  const additionalDrafts = [
-    { slug: "puc-renewal", title: "PUC Certificate Renewal", category: "puc", authority: "Parivahan / State-authorized PUC centers", officialLinks: [{ label: "Parivahan Vahan", url: "https://vahan.parivahan.gov.in/" }] },
-    { slug: "aadhaar-address-update", title: "Aadhaar Address Update", category: "aadhaar-address", authority: "UIDAI", officialLinks: [{ label: "myAadhaar", url: "https://myaadhaar.uidai.gov.in/" }] },
-    { slug: "aadhaar-document-update", title: "Aadhaar Document Update", category: "aadhaar-documents", authority: "UIDAI", officialLinks: [{ label: "myAadhaar", url: "https://myaadhaar.uidai.gov.in/" }] },
-  ].map((guide) => ({ ...guide, steps: [], lastVerifiedAt: null, published: false }));
-  await RenewalGuide.insertMany([...oldGuides, ...additionalDrafts]);
+  await RenewalGuide.insertMany(seedGuides);
 }
 
 function guideSnapshot(guide) {

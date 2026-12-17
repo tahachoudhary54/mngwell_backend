@@ -9,6 +9,8 @@ import {
   extractUnlockedFolderIds,
   recordSecurityLog,
   signFolderUnlockToken,
+  verifyAssistantFolderGrant,
+  verifyAiAccessToken,
   verifyUserSecurityPassword,
 } from "../services/securityService.js";
 
@@ -128,6 +130,84 @@ router.post("/:id/unlock", async (req, res, next) => {
     }
 
     const issued = signFolderUnlockToken(userWithSecret, folder._id);
+    return res.json({
+      unlocked: true,
+      folderId: issued.folderId,
+      folderToken: issued.token,
+      expiresAt: issued.expiresAt,
+      ttlSeconds: issued.ttlSeconds,
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// A valid AI session was created only after the account security password was
+// verified. Exchange that proof for a separate, short-lived grant scoped to
+// this owned protected folder; never infer folder access from the AI token in
+// document routes themselves.
+router.post("/:id/assistant-unlock", async (req, res, next) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid folder id." });
+    }
+
+    if (!req.user.securityPasswordSetAt) {
+      return res.status(403).json({
+        error: "Create a MngWell Security Password before accessing protected documents.",
+        code: "SECURITY_PASSWORD_NOT_SET",
+      });
+    }
+
+    const aiToken = String(req.headers["x-security-token"] || "").trim();
+    const aiAuthorization = verifyAiAccessToken(aiToken, req.user);
+    if (!aiAuthorization.valid) {
+      return res.status(403).json({
+        error: "A valid AI security session is required to grant assistant access to this folder.",
+        code: "SECURITY_VERIFICATION_REQUIRED",
+        reason: aiAuthorization.reason,
+      });
+    }
+
+    const grantIsValid = verifyAssistantFolderGrant(
+      req.body?.grantToken,
+      req.user,
+      req.params.id,
+      aiAuthorization.payload.jti
+    );
+    if (!grantIsValid) {
+      return res.status(403).json({
+        error: "A valid folder-specific assistant authorization is required.",
+        code: "FOLDER_GRANT_REQUIRED",
+      });
+    }
+
+    const folder = await Folder.findOne({
+      _id: req.params.id,
+      userId: req.user._id,
+    });
+    if (!folder) {
+      return res.status(404).json({ error: "Folder not found." });
+    }
+    if (!folder.isProtected) {
+      return res.json({
+        unlocked: true,
+        folderId: String(folder._id),
+        alreadyOpen: true,
+      });
+    }
+
+    const issued = signFolderUnlockToken(req.user, folder._id);
+    await recordSecurityLog({
+      userId: req.user._id,
+      eventType: "folder_unlocked",
+      status: "success",
+      targetType: "folder",
+      targetId: folder._id,
+      req,
+      details: "Protected folder granted to the assistant through an active AI security session.",
+    });
+
     return res.json({
       unlocked: true,
       folderId: issued.folderId,

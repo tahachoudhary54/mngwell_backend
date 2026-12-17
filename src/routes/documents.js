@@ -33,7 +33,7 @@ const upload = multer({
 });
 
 // Stateless OCR preview endpoint (never saves to DB or Cloudinary)
-router.post("/ocr", ocrRateLimiter, upload.single("file"), async (req, res, next) => {
+router.post("/ocr", requireAuth, ocrRateLimiter, upload.single("file"), async (req, res, next) => {
   try {
     let rawText = String(req.body?.rawText || "").trim();
     const fileName = String(
@@ -350,6 +350,7 @@ router.post("/", upload.single("file"), async (req, res, next) => {
       folderId,
       expiryDate,
       fullName,
+      careOf,
       address,
       vehicleNumber,
       documentNumber,
@@ -423,6 +424,7 @@ router.post("/", upload.single("file"), async (req, res, next) => {
       confirmed: Boolean(expiryDate),
       extractedFields: {
         fullName: fullName?.trim() || undefined,
+        careOf: careOf?.trim() || undefined,
         address: address?.trim() || undefined,
         vehicleNumber: vehicleNumber?.trim() || undefined,
         documentNumber: documentNumber?.trim() || undefined,
