@@ -289,12 +289,21 @@ router.post("/groups/:groupId/documents/:documentId/share", async (req, res, nex
       ids = await resolveMemberIds(group, req.body?.memberIds, req, res);
       if (!ids) return;
     } else {
-      if (req.body?.shareWithOwner !== true) return res.status(403).json({ error: "Family members can share a paper only with the group owner." });
-      ids = [group.ownerId];
+      if (Array.isArray(req.body?.memberIds)) {
+        ids = await resolveMemberIds(group, req.body.memberIds, req, res);
+        if (!ids) return;
+      } else if (req.body?.shareWithOwner === true) {
+        ids = [group.ownerId];
+      } else {
+        return res.status(403).json({ error: "Select one or more accepted family members to share this paper with." });
+      }
     }
-    await FamilyDocumentShare.findOneAndUpdate({ documentId: doc._id, familyGroupId: group._id }, { documentId: doc._id, familyGroupId: group._id, ownerId: req.user._id, sharedWithUserIds: ids }, { upsert: true, new: true, setDefaultsOnInsert: true });
-    await recordSecurityLog({ userId: req.user._id, eventType: isOwner ? "family_document_shared" : "family_document_shared_with_owner", status: "success", targetType: "document", targetId: doc._id, req, details: isOwner ? `Shared document "${doc.title}" with selected family members.` : `Shared document "${doc.title}" with the family group owner.` });
-    res.json({ shared: true, memberIds: ids.map(String), sharedWithOwner: !isOwner });
+    const shareUpdate = isOwner
+      ? { $set: { documentId: doc._id, familyGroupId: group._id, ownerId: req.user._id, sharedWithUserIds: ids } }
+      : { $setOnInsert: { documentId: doc._id, familyGroupId: group._id, ownerId: req.user._id }, $addToSet: { sharedWithUserIds: { $each: ids } } };
+    await FamilyDocumentShare.findOneAndUpdate({ documentId: doc._id, familyGroupId: group._id }, shareUpdate, { upsert: true, new: true, setDefaultsOnInsert: true });
+    await recordSecurityLog({ userId: req.user._id, eventType: isOwner ? "family_document_shared" : "family_document_shared_with_members", status: "success", targetType: "document", targetId: doc._id, req, details: `Shared document "${doc.title}" with selected family members.` });
+    res.json({ shared: true, memberIds: ids.map(String), sharedWithOwner: ids.some((id) => String(id) === String(group.ownerId)) });
   } catch (err) { next(err); }
 });
 
@@ -327,8 +336,8 @@ router.get("/groups/:groupId/documents", async (req, res, next) => {
     const directShares = isOwner
       ? await FamilyDocumentShare.find({ familyGroupId: group._id, $or: [{ ownerId: req.user._id }, { sharedWithUserIds: req.user._id }] }).lean()
       : await FamilyDocumentShare.find({ familyGroupId: group._id, $or: [
-        { ownerId: { $ne: req.user._id }, sharedWithUserIds: req.user._id },
-        { ownerId: req.user._id, sharedWithUserIds: group.ownerId },
+        { sharedWithUserIds: req.user._id },
+        { ownerId: req.user._id },
       ] }).lean();
     const directIds = directShares.map((share) => share.documentId);
     const [folderDocs, directDocs, users] = await Promise.all([
