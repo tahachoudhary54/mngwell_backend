@@ -1,3 +1,5 @@
+import { resolveExpiryDate } from "../services/expiryDateCalculator.js";
+
 function calculateAgeFromDob(isoDob) {
   if (!isoDob || !/^\d{4}-\d{2}-\d{2}$/.test(isoDob)) return null;
   const dob = new Date(`${isoDob}T00:00:00`);
@@ -11,18 +13,24 @@ function calculateAgeFromDob(isoDob) {
   return age >= 0 && age <= 125 ? age : null;
 }
 
-function normalizeParsedPayload(parsed) {
+export function normalizeParsedPayload(parsed) {
   const dateOfBirth = /^\d{4}-\d{2}-\d{2}$/.test(parsed.dateOfBirth || "")
     ? parsed.dateOfBirth
     : "";
-  const expiryDate = /^\d{4}-\d{2}-\d{2}$/.test(parsed.expiryDate || "")
-    ? parsed.expiryDate
-    : "";
+  const ocrText = String(parsed.ocrText || "").trim();
+  const { expiryDate, expiryCalculation } = resolveExpiryDate({
+    explicitExpiryDate: parsed.expiryDate || "",
+    startDate: parsed.startDate || "",
+    paidDate: parsed.paidDate || "",
+    duration: parsed.duration || "",
+    ocrText,
+  });
 
   return {
     title: String(parsed.title || "").trim(),
     docType: String(parsed.docType || "").trim(),
-    rawText: String(parsed.ocrText || "").trim(),
+    rawText: ocrText,
+    expiryCalculation,
     fields: {
       fullName: String(parsed.fullName || "").trim(),
       dateOfBirth,
@@ -43,7 +51,12 @@ Rules:
 - Set title to a clear short document title (e.g. "Indian Passport", "Aadhaar Card", "Driving Licence", "Car Insurance"), or "" if unclear.
 - Return empty string "" for any field that is missing, unreadable, or uncertain. NEVER guess or invent values.
 - For an Aadhaar Card, DO NOT invent an expiryDate unless an explicit validity/expiry date is printed.
-- Format dateOfBirth and expiryDate as YYYY-MM-DD when complete, otherwise "".
+- Read handwritten dates and durations carefully character-by-character. Indian receipts use DD/MM/YY or DD/MM/YYYY (day first, month second, year last).
+- Format dateOfBirth, expiryDate, startDate, and paidDate as YYYY-MM-DD when complete, otherwise "". Convert 2-digit years like DD/MM/YY (e.g. 26 -> 2026) to YYYY-MM-DD.
+- If an explicit expiry/valid-until date is printed, put it in expiryDate. Do NOT invent expiryDate if only startDate/paidDate and duration are printed.
+- Extract startDate only for an explicit membership start, activation, or valid-from date.
+- Extract paidDate for an explicit paid date, payment date, or receipt payment Date (do NOT use Due Date, DOB, or generic Invoice Date).
+- Extract duration when a clear membership/plan/warranty validity period or frequency is printed or handwritten (e.g. "12 months", "1 year", "yearly" -> "1 year", "half-yearly" -> "6 months", "quarterly" -> "3 months", "90 days").
 - Do NOT return age; it will be calculated from dateOfBirth.
 - Put a clean plain-text transcript of all clearly readable labels and text lines in "ocrText" (or "" if unavailable).
 
@@ -57,6 +70,9 @@ JSON keys required:
   "documentNumber": "",
   "vehicleNumber": "",
   "expiryDate": "",
+  "startDate": "",
+  "paidDate": "",
+  "duration": "",
   "ocrText": ""
 }`;
 
