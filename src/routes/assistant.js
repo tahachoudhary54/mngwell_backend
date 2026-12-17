@@ -239,7 +239,7 @@ router.post("/ask", async (req, res, next) => {
     // account security-session checks required for personal document retrieval.
     let familyAccess = { groups: [], accessibleFolders: [], personalShares: [], personalIds: [] };
     if (mongoose.connection.readyState === 1) {
-      try { familyAccess = await authorizedFamilyDocuments(req.user._id); } catch { familyAccess = { groups: [], accessibleFolders: [], personalShares: [], personalIds: [] }; }
+      try { familyAccess = await authorizedFamilyDocuments(req.user); } catch { familyAccess = { groups: [], accessibleFolders: [], personalShares: [], personalIds: [] }; }
     }
     const familyIds = new Set(familyAccess.groups.filter((group) => String(group.ownerId) !== String(req.user._id)).map((group) => String(group._id)));
     const familyFolderIds = familyAccess.accessibleFolders

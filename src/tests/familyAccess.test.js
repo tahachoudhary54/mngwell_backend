@@ -33,6 +33,28 @@ test("an accepted owner role keeps owner access if the group owner reference is 
   assert.equal(hasExplicitFamilyAccess({ group: legacyGroup, userId: ownerId }), true);
 });
 
+test("a verified owner email restores owner access when legacy user IDs differ", () => {
+  const legacyGroup = {
+    ...group,
+    ownerId: otherId,
+    members: [{
+      userId: ownerId,
+      email: "owner@example.test",
+      role: "owner",
+      status: "accepted",
+    }],
+  };
+  const currentUser = {
+    _id: new mongoose.Types.ObjectId(),
+    email: "Owner@Example.Test",
+    emailVerified: true,
+  };
+
+  assert.equal(isFamilyGroupOwner(legacyGroup, currentUser), true);
+  assert.equal(hasAcceptedFamilyMembership(legacyGroup, currentUser), true);
+  assert.equal(hasExplicitFamilyAccess({ group: legacyGroup, user: currentUser }), true);
+});
+
 test("joining a family group alone does not grant access to any item", () => {
   assert.equal(hasExplicitFamilyAccess({ group, userId: memberId }), false);
   assert.equal(hasExplicitFamilyAccess({ group, userId: otherId, memberIds: [otherId] }), false);
