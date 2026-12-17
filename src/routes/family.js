@@ -42,9 +42,14 @@ async function requireGroupOwner(req, res, groupId, { management = false } = {})
 
 async function resolveMemberIds(group, values, req, res, { allowEmpty = false } = {}) {
   if (!Array.isArray(values) || (!allowEmpty && values.length === 0)) { res.status(400).json({ error: "Select at least one accepted family member." }); return null; }
-  const accepted = new Set(group.members.filter((m) => m.status === "accepted").map((m) => String(m.userId)));
+  const accepted = new Map(group.members.filter((m) => m.status === "accepted").map((m) => [String(m.userId), m]));
   const unique = [...new Set(values.map(String))];
-  if (unique.some((id) => !idIsValid(id) || !accepted.has(id) || id === String(req.user._id))) {
+  const requesterEmail = String(req.user.email || "").trim().toLowerCase();
+  if (unique.some((id) => {
+    const member = accepted.get(id);
+    return !idIsValid(id) || !member || id === String(req.user._id) ||
+      (requesterEmail && String(member.email || "").trim().toLowerCase() === requesterEmail);
+  })) {
     res.status(400).json({ error: "Access can only be granted to accepted members of this family group." }); return null;
   }
   return unique;

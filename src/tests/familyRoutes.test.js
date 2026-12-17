@@ -147,6 +147,12 @@ test("Family API enforces Premium, acceptance, selected access, and immediate re
     assert.equal(joinedGroups.status, 200);
     assert.equal(joinedGroups.data.groups[0].invitation, null, "Accepted invitation is replaced with joined family group membership");
 
+    const duplicateOwnerIdentity = new mongoose.Types.ObjectId();
+    group.members.push({ userId: duplicateOwnerIdentity, email: owner.email, role: "member", status: "accepted" });
+    const selfShare = await call(`/groups/${group._id}/documents/${document._id}/share`, owner, { method: "POST", body: { memberIds: [String(duplicateOwnerIdentity)] } });
+    assert.equal(selfShare.status, 400, "An account cannot grant access to another accepted membership with its own email");
+    group.members.pop();
+
     const shareExisting = await call(`/groups/${group._id}/documents/${document._id}/share`, owner, { method: "POST", body: { memberIds: [String(member._id)] } });
     assert.equal(shareExisting.status, 200, "Owner can selectively share an existing personal document without moving it");
     folder.sharedWithUserIds = [];
