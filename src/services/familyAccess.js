@@ -83,7 +83,7 @@ export async function authorizedFamilyDocuments(user) {
   }).select("_id familyGroupId userId sharedWithUserIds").lean();
   const folderIds = accessibleFolders.map((folder) => folder._id);
   const personalShares = await FamilyDocumentShare.find({
-    familyGroupId: { $in: memberGroupIds },
+    familyGroupId: { $in: groupIds },
     sharedWithUserIds: userId,
   }).select("documentId familyGroupId ownerId").lean();
   const personalIds = personalShares.map((share) => share.documentId);

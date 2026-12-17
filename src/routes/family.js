@@ -187,6 +187,7 @@ router.delete("/groups/:groupId/members/:userId", async (req, res, next) => {
     await Promise.all([
       Folder.updateMany({ familyGroupId: group._id }, { $pull: { sharedWithUserIds: req.params.userId } }),
       FamilyDocumentShare.updateMany({ familyGroupId: group._id }, { $pull: { sharedWithUserIds: req.params.userId } }),
+      FamilyDocumentShare.deleteMany({ familyGroupId: group._id, ownerId: req.params.userId }),
     ]);
     await recordSecurityLog({ userId: req.user._id, eventType: wasPending ? "family_invitation_cancelled" : "family_member_removed", status: "success", targetType: "family_group", targetId: group._id, req, details: `Removed family account ${member.email} and revoked its group grants.` });
     res.json({ removed: true });
@@ -253,24 +254,49 @@ router.get("/groups/:groupId/folders", async (req, res, next) => {
 
 router.post("/groups/:groupId/documents/:documentId/share", async (req, res, next) => {
   try {
-    const group = await requireGroupOwner(req, res, req.params.groupId, { management: true }); if (!group) return;
+    if (!idIsValid(req.params.groupId)) return res.status(400).json({ error: "Invalid family group id." });
+    const group = await FamilyGroup.findById(req.params.groupId);
+    if (!group || !memberAccepted(group, req.user)) return res.status(404).json({ error: "Family group not found." });
     if (!idIsValid(req.params.documentId)) return res.status(400).json({ error: "Invalid document id." });
-    const doc = await Document.findOne({ _id: req.params.documentId, userId: req.user._id });
+    const isOwner = isFamilyGroupOwner(group, req.user);
+    if (!isOwner) {
+      const owner = await User.findById(group.ownerId);
+      if (!owner || !(await familyPlan(owner)).familyFoldersAllowed) {
+        return res.status(403).json({ error: "The group owner's Premium plan must be active to share papers with the group." });
+      }
+    } else if (!(await familyPlan(req.user)).familyFoldersAllowed) {
+      return res.status(403).json({ error: "An active Premium plan is required to manage family sharing.", upgradeRequired: true, readOnly: true });
+    }
+    const doc = await Document.findOne({ _id: req.params.documentId, userId: req.user._id, status: "active" });
     if (!doc) return res.status(404).json({ error: "Document not found." });
     const folder = await Folder.findOne({ _id: doc.folderId, userId: req.user._id });
     if (!folder || folder.isProtected) return res.status(403).json({ error: "Documents in protected folders cannot be shared. Remove folder protection first." });
-    const ids = await resolveMemberIds(group, req.body?.memberIds, req, res); if (!ids) return;
+    let ids;
+    if (isOwner) {
+      ids = await resolveMemberIds(group, req.body?.memberIds, req, res);
+      if (!ids) return;
+    } else {
+      if (req.body?.shareWithOwner !== true) return res.status(403).json({ error: "Family members can share a paper only with the group owner." });
+      ids = [group.ownerId];
+    }
     await FamilyDocumentShare.findOneAndUpdate({ documentId: doc._id, familyGroupId: group._id }, { documentId: doc._id, familyGroupId: group._id, ownerId: req.user._id, sharedWithUserIds: ids }, { upsert: true, new: true, setDefaultsOnInsert: true });
-    await recordSecurityLog({ userId: req.user._id, eventType: "family_document_shared", status: "success", targetType: "document", targetId: doc._id, req, details: `Shared document "${doc.title}" with selected family members.` });
-    res.json({ shared: true, memberIds: ids });
+    await recordSecurityLog({ userId: req.user._id, eventType: isOwner ? "family_document_shared" : "family_document_shared_with_owner", status: "success", targetType: "document", targetId: doc._id, req, details: isOwner ? `Shared document "${doc.title}" with selected family members.` : `Shared document "${doc.title}" with the family group owner.` });
+    res.json({ shared: true, memberIds: ids.map(String), sharedWithOwner: !isOwner });
   } catch (err) { next(err); }
 });
 
 router.delete("/groups/:groupId/documents/:documentId/share", async (req, res, next) => {
   try {
-    const group = await requireGroupOwner(req, res, req.params.groupId, { management: true }); if (!group) return;
+    if (!idIsValid(req.params.groupId)) return res.status(400).json({ error: "Invalid family group id." });
     if (!idIsValid(req.params.documentId)) return res.status(400).json({ error: "Invalid document id." });
-    const result = await FamilyDocumentShare.deleteOne({ documentId: req.params.documentId, familyGroupId: group._id, ownerId: req.user._id });
+    const group = await FamilyGroup.findById(req.params.groupId);
+    if (!group || !memberAccepted(group, req.user)) return res.status(404).json({ error: "Family group not found." });
+    const isOwner = isFamilyGroupOwner(group, req.user);
+    const result = await FamilyDocumentShare.deleteOne({
+      documentId: req.params.documentId,
+      familyGroupId: group._id,
+      ...(isOwner ? { $or: [{ ownerId: req.user._id }, { sharedWithUserIds: req.user._id }] } : { ownerId: req.user._id }),
+    });
     if (!result.deletedCount) return res.status(404).json({ error: "Shared document not found." });
     await recordSecurityLog({ userId: req.user._id, eventType: "family_document_access_revoked", status: "success", targetType: "document", targetId: req.params.documentId, req, details: "Revoked family document access." });
     res.json({ revoked: true });
@@ -286,8 +312,11 @@ router.get("/groups/:groupId/documents", async (req, res, next) => {
     const permittedFolders = await Folder.find({ familyGroupId: group._id, isProtected: { $ne: true }, ...(isOwner ? { userId: req.user._id } : { sharedWithUserIds: req.user._id }) }).lean();
     const folderIds = permittedFolders.map((folder) => folder._id);
     const directShares = isOwner
-      ? await FamilyDocumentShare.find({ familyGroupId: group._id, ownerId: req.user._id }).lean()
-      : await FamilyDocumentShare.find({ familyGroupId: group._id, ownerId: { $ne: req.user._id }, sharedWithUserIds: req.user._id }).lean();
+      ? await FamilyDocumentShare.find({ familyGroupId: group._id, $or: [{ ownerId: req.user._id }, { sharedWithUserIds: req.user._id }] }).lean()
+      : await FamilyDocumentShare.find({ familyGroupId: group._id, $or: [
+        { ownerId: { $ne: req.user._id }, sharedWithUserIds: req.user._id },
+        { ownerId: req.user._id, sharedWithUserIds: group.ownerId },
+      ] }).lean();
     const directIds = directShares.map((share) => share.documentId);
     const [folderDocs, directDocs, users] = await Promise.all([
       Document.find({ folderId: { $in: folderIds }, status: "active" }).lean(),
@@ -303,11 +332,12 @@ router.get("/groups/:groupId/documents", async (req, res, next) => {
       const f = folderMap.get(String(doc.folderId));
       if (f) return isOwner || memberCanAccess(group, f.sharedWithUserIds || [], req.user);
       const share = directShares.find((item) => String(item.documentId) === String(doc._id));
+      if (share && String(share.ownerId) === String(req.user._id)) return directFolderIds.has(String(doc.folderId));
       return share && directFolderIds.has(String(doc.folderId)) && memberCanAccess(group, share.sharedWithUserIds || [], req.user);
     }).map((doc) => {
       const folder = folderMap.get(String(doc.folderId)) || null;
       const share = directShares.find((item) => String(item.documentId) === String(doc._id));
-      return { ...serializeSharedDocument(doc, folder, names.get(String(doc.userId))), shareType: share ? "document" : "folder", canRevokeShare: Boolean(isOwner && share && String(share.ownerId) === String(req.user._id)) };
+      return { ...serializeSharedDocument(doc, folder, names.get(String(doc.userId))), shareType: share ? "document" : "folder", canRevokeShare: Boolean(share && (isOwner || String(share.ownerId) === String(req.user._id))) };
     });
     res.json({ documents });
   } catch (err) { next(err); }
@@ -322,7 +352,7 @@ router.get("/groups/:groupId/expiries", async (req, res, next) => {
     const folders = await Folder.find({ familyGroupId: group._id, isProtected: { $ne: true }, ...(isOwner ? { userId: req.user._id } : { sharedWithUserIds: req.user._id }) }).lean();
     const allowedIds = new Set(folders.map((f) => String(f._id)));
     const shares = isOwner
-      ? await FamilyDocumentShare.find({ familyGroupId: group._id, ownerId: req.user._id }).lean()
+      ? await FamilyDocumentShare.find({ familyGroupId: group._id, $or: [{ ownerId: req.user._id }, { sharedWithUserIds: req.user._id }] }).lean()
       : await FamilyDocumentShare.find({ familyGroupId: group._id, sharedWithUserIds: req.user._id }).lean();
     const directIds = shares.map((s) => s.documentId);
     const docs = await Document.find({ $or: [{ folderId: { $in: [...allowedIds] }, status: "active" }, { _id: { $in: directIds }, status: "active" }] }).lean();
