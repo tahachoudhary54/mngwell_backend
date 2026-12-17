@@ -615,7 +615,7 @@ describe("folders flow", () => {
     assert.equal((await request("/api/folders", { method: "POST", token, body: { name: "  " } })).status, 400);
 
     const family = await request("/api/folders", { method: "POST", token, body: { name: "Family", scope: "family" } });
-    assert.equal(family.status, 403);
+    assert.equal(family.status, 400);
     assert.match(family.data.error, /Premium/);
 
     seedFolder(user, { name: "One" });

@@ -10,6 +10,7 @@ export const PLANS = {
     folderFileLimit: 5,
     folderCountLimit: 2,
     familyFoldersAllowed: false,
+    familyMemberLimit: 0,
     whatsappRemindersAllowed: false,
     relationshipGraphAllowed: true,
     reminderDaysAllowed: [30, 7, 2],
@@ -31,6 +32,7 @@ export const PLANS = {
     folderFileLimit: null, // Exact cap TBD per Flow.md
     folderCountLimit: null,
     familyFoldersAllowed: true,
+    familyMemberLimit: 5,
     whatsappRemindersAllowed: true,
     relationshipGraphAllowed: true,
     reminderDaysAllowed: [30, 7, 2],
@@ -38,6 +40,7 @@ export const PLANS = {
     features: [
       "Higher per-folder file limit (exact cap TBD)",
       "Family group folders",
+      "Family Group for up to 5 people, including the owner",
       "WhatsApp reminders, when selected",
     ],
   },

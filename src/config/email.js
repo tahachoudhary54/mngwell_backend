@@ -84,6 +84,21 @@ export async function sendExpiryReminderEmail({
   });
 }
 
+export async function sendFamilyInvitationEmail({ to, recipientName, inviterName, groupName }) {
+  const escapeHtml = (value) => String(value || "").replace(/[&<>\"']/g, (character) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '\"': "&quot;", "'": "&#39;",
+  })[character]);
+  const safeRecipient = escapeHtml(recipientName || "there");
+  const safeInviter = escapeHtml(inviterName || "A MngWell member");
+  const safeGroup = escapeHtml(groupName || "Family Group");
+  const appUrl = String(process.env.APP_URL || "https://mngwell.xyz").replace(/\/$/, "");
+  return sendEmail({
+    to,
+    subject: `${safeInviter} invited you to a MngWell Family Group`,
+    html: `<div style="font-family:Arial,sans-serif;color:#071A42;max-width:560px;margin:0 auto;padding:28px;border:1px solid #DDE7FF;border-radius:16px"><h1 style="font-size:24px;margin:0 0 16px">You have a Family Group invitation</h1><p style="color:#536078">Hi ${safeRecipient}, ${safeInviter} invited you to join <strong>${safeGroup}</strong> on MngWell.</p><p style="color:#536078">You will only see folders and papers that the group owner chooses to share with you. Sign in to accept or decline this invitation.</p><p style="margin:24px 0"><a href="${appUrl}/dashboard" style="display:inline-block;padding:12px 18px;border-radius:10px;background:#1557E8;color:#fff;text-decoration:none;font-weight:700">Open MngWell</a></p><p style="color:#747B89;font-size:13px">If you did not expect this invitation, you can ignore this email.</p></div>`,
+  });
+}
+
 export async function sendInvoiceEmail({ to, userName, invoiceId, planId }) {
   const planName = planId === "premium" ? "Premium Plan" : "Free Plan";
   return sendEmail({

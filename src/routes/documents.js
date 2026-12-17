@@ -24,6 +24,9 @@ import {
 } from "../config/email.js";
 import { dispatchDueReminderForDocument } from "../services/expiryReminders.js";
 import { ocrRateLimiter } from "../middleware/rateLimiter.js";
+import { FamilyGroup } from "../models/FamilyGroup.js";
+import { FamilyDocumentShare } from "../models/FamilyDocumentShare.js";
+import { hasActiveFamilyPlan } from "../services/familyAccess.js";
 
 const router = Router();
 
@@ -126,6 +129,13 @@ async function blockIfFolderLocked(req, res, folderId, lockedSet = null) {
     code: "FOLDER_LOCKED",
     folderId: key,
   });
+  return true;
+}
+
+async function blockExpiredFamilyMutation(req, res, folderId) {
+  const folder = await Folder.findOne({ _id: folderId, userId: req.user._id });
+  if (!folder?.familyGroupId || await hasActiveFamilyPlan(req.user)) return false;
+  res.status(403).json({ error: "This family folder is read-only until the owner renews Premium.", readOnly: true, upgradeRequired: true });
   return true;
 }
 
@@ -326,15 +336,42 @@ router.get("/:id", async (req, res, next) => {
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ error: "Invalid document id." });
     }
-    const doc = await Document.findOne({
+    let doc = await Document.findOne({
       _id: req.params.id,
       userId: req.user._id,
     }).lean();
+    let sharedReadOnly = false;
+    if (!doc) {
+      const memberships = await FamilyGroup.find({
+        members: { $elemMatch: { userId: req.user._id, status: "accepted" } },
+      }).select("_id").lean();
+      const groupIds = memberships.map((group) => group._id);
+      const [familyDoc, directShare] = await Promise.all([
+        Document.findOne({ _id: req.params.id, status: "active" }).lean(),
+        FamilyDocumentShare.findOne({ documentId: req.params.id, familyGroupId: { $in: groupIds }, sharedWithUserIds: req.user._id }).lean(),
+      ]);
+      if (familyDoc) {
+        const folder = await Folder.findOne({ _id: familyDoc.folderId, familyGroupId: { $in: groupIds }, sharedWithUserIds: req.user._id, isProtected: { $ne: true } }).select("_id").lean();
+        if (folder) doc = familyDoc;
+      }
+      if (!doc && directShare) {
+        doc = await Document.findOne({ _id: req.params.id, userId: directShare.ownerId, status: "active" }).lean();
+        if (doc) {
+          const sourceFolder = await Folder.findOne({ _id: doc.folderId, isProtected: true }).select("_id").lean();
+          if (sourceFolder) doc = null;
+        }
+      }
+      sharedReadOnly = Boolean(doc);
+    }
     if (!doc) {
       return res.status(404).json({ error: "Document not found." });
     }
     if (await blockIfFolderLocked(req, res, doc.folderId)) {
       return;
+    }
+    if (sharedReadOnly) {
+      const { fileUrl, cloudinaryPublicId, ...safeDocument } = doc;
+      return res.json({ document: { ...safeDocument, fileUrl: null, sharedReadOnly: true } });
     }
     return res.json({ document: doc });
   } catch (err) {
@@ -375,6 +412,7 @@ router.post("/", upload.single("file"), async (req, res, next) => {
     if (await blockIfFolderLocked(req, res, targetFolder._id)) {
       return;
     }
+    if (await blockExpiredFamilyMutation(req, res, targetFolder._id)) return;
 
     const activeInFolder = await Document.countDocuments({
       userId: req.user._id,
@@ -490,6 +528,7 @@ router.patch("/:id/confirm", async (req, res, next) => {
     if (await blockIfFolderLocked(req, res, doc.folderId)) {
       return;
     }
+    if (await blockExpiredFamilyMutation(req, res, doc.folderId)) return;
 
     if (title !== undefined) {
       const trimmedTitle = String(title).trim();
@@ -535,6 +574,7 @@ router.patch("/:id/reminders", async (req, res, next) => {
     if (await blockIfFolderLocked(req, res, doc.folderId)) {
       return;
     }
+    if (await blockExpiredFamilyMutation(req, res, doc.folderId)) return;
 
     if (Array.isArray(days)) {
       doc.reminders.days = days
@@ -627,6 +667,7 @@ router.post("/:id/renew", async (req, res, next) => {
     if (await blockIfFolderLocked(req, res, oldDoc.folderId)) {
       return;
     }
+    if (await blockExpiredFamilyMutation(req, res, oldDoc.folderId)) return;
 
     oldDoc.status = "archived";
     await oldDoc.save();
@@ -677,9 +718,11 @@ router.post("/:id/links", async (req, res, next) => {
     if (await blockIfFolderLocked(req, res, sourceDoc.folderId, lockedIds)) {
       return;
     }
+    if (await blockExpiredFamilyMutation(req, res, sourceDoc.folderId)) return;
     if (await blockIfFolderLocked(req, res, targetDoc.folderId, lockedIds)) {
       return;
     }
+    if (await blockExpiredFamilyMutation(req, res, targetDoc.folderId)) return;
 
     await Promise.all([
       Document.updateOne(
@@ -715,9 +758,11 @@ router.delete("/:id/links/:targetId", async (req, res, next) => {
     if (sourceDoc && (await blockIfFolderLocked(req, res, sourceDoc.folderId, lockedIds))) {
       return;
     }
+    if (sourceDoc && (await blockExpiredFamilyMutation(req, res, sourceDoc.folderId))) return;
     if (targetDoc && (await blockIfFolderLocked(req, res, targetDoc.folderId, lockedIds))) {
       return;
     }
+    if (targetDoc && (await blockExpiredFamilyMutation(req, res, targetDoc.folderId))) return;
 
     await Promise.all([
       Document.updateOne(
@@ -748,6 +793,7 @@ router.delete("/:id", async (req, res, next) => {
     if (await blockIfFolderLocked(req, res, target.folderId)) {
       return;
     }
+    if (await blockExpiredFamilyMutation(req, res, target.folderId)) return;
 
     if (target.cloudinaryPublicId) {
       await deleteFromCloudinary(

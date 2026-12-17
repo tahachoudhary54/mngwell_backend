@@ -13,6 +13,7 @@ import notificationRoutes from "./routes/notifications.js";
 import whatsappAdminRoutes from "./routes/whatsappAdmin.js";
 import securityRoutes from "./routes/security.js";
 import warrantyClaimRoutes from "./routes/warrantyClaims.js";
+import familyRoutes from "./routes/family.js";
 import {
   aiRateLimiter,
   apiRateLimiter,
@@ -55,6 +56,7 @@ app.use(
   authRoutes
 );
 app.use("/api/folders", folderRoutes);
+app.use("/api/family", familyRoutes);
 app.use("/api/documents", documentRoutes);
 app.use("/api/assistant", aiRateLimiter, assistantRoutes);
 app.use("/api/plans", planRoutes);

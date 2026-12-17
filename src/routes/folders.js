@@ -5,6 +5,7 @@ import { Document } from "../models/Document.js";
 import { User } from "../models/User.js";
 import { requireAuth } from "../middleware/auth.js";
 import { PLANS } from "../config/plans.js";
+import { hasActiveFamilyPlan } from "../services/familyAccess.js";
 import {
   extractUnlockedFolderIds,
   recordSecurityLog,
@@ -16,6 +17,12 @@ import {
 
 const router = Router();
 router.use(requireAuth);
+
+async function blockExpiredFamilyWrite(req, res, folder) {
+  if (!folder?.familyGroupId || (await hasActiveFamilyPlan(req.user))) return false;
+  res.status(403).json({ error: "This family folder is read-only until the owner renews Premium.", readOnly: true, upgradeRequired: true });
+  return true;
+}
 
 router.get("/", async (req, res, next) => {
   try {
@@ -57,12 +64,8 @@ router.post("/", async (req, res, next) => {
       return res.status(400).json({ error: "Folder name is required." });
     }
 
+    if (scope === "family") return res.status(400).json({ error: "Create family folders through the Family Group workspace and select member access." });
     const plan = PLANS[req.user.planId] || PLANS.free;
-    if (scope === "family" && !plan.familyFoldersAllowed) {
-      return res.status(403).json({
-        error: "Family group folders are available on the Premium Plan.",
-      });
-    }
 
     if (plan.folderCountLimit !== null) {
       const folderCount = await Folder.countDocuments({ userId: req.user._id });
@@ -76,7 +79,7 @@ router.post("/", async (req, res, next) => {
     const folder = await Folder.create({
       userId: req.user._id,
       name: trimmed,
-      scope: scope === "family" ? "family" : "personal",
+      scope: "personal",
     });
 
     return res.status(201).json({ folder });
@@ -237,6 +240,7 @@ router.patch("/:id/protection", async (req, res, next) => {
     if (!folder) {
       return res.status(404).json({ error: "Folder not found." });
     }
+    if (await blockExpiredFamilyWrite(req, res, folder)) return;
 
     const userWithSecret = await User.findById(req.user._id).select(
       "+securityPasswordHash"
@@ -314,6 +318,7 @@ router.patch("/:id", async (req, res, next) => {
     if (!existing) {
       return res.status(404).json({ error: "Folder not found." });
     }
+    if (await blockExpiredFamilyWrite(req, res, existing)) return;
     const unlockedIds = extractUnlockedFolderIds(req, req.user);
     if (existing.isProtected && !unlockedIds.has(String(existing._id))) {
       await recordSecurityLog({
@@ -352,6 +357,7 @@ router.delete("/:id", async (req, res, next) => {
     if (!target) {
       return res.status(404).json({ error: "Folder not found." });
     }
+    if (await blockExpiredFamilyWrite(req, res, target)) return;
     const unlockedIds = extractUnlockedFolderIds(req, req.user);
     if (target.isProtected && !unlockedIds.has(String(target._id))) {
       await recordSecurityLog({
