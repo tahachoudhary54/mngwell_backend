@@ -249,6 +249,34 @@ function resolveSafeReturnOrigin(rawOrigin) {
   return fallback;
 }
 
+function resolveSafeMobileRedirect(rawRedirect) {
+  if (!rawRedirect) return null;
+  const trimmed = String(rawRedirect).trim();
+  if (!trimmed || trimmed.length > 300) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const scheme = parsed.protocol.replace(":", "").toLowerCase();
+    if (scheme === "mngwell" || scheme === "exp" || scheme === "exps") {
+      return trimmed;
+    }
+  } catch {
+    // ignore malformed mobile redirect URI
+  }
+  return null;
+}
+
+function appendQueryParam(baseUrl, key, value) {
+  const sep = baseUrl.includes("?") ? "&" : "?";
+  return `${baseUrl}${sep}${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
+}
+
+function buildOAuthErrorRedirect({ mobileRedirect, returnTo, message }) {
+  if (mobileRedirect) {
+    return appendQueryParam(mobileRedirect, "oauthError", message);
+  }
+  return `${returnTo}/login?oauthError=${encodeURIComponent(message)}`;
+}
+
 function resolveGoogleCallbackUrl(req) {
   const configured = (
     process.env.GOOGLE_CALLBACK_URLS ||
@@ -295,16 +323,24 @@ router.get("/google", (req, res) => {
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   const callbackUrl = resolveGoogleCallbackUrl(req);
   const returnTo = resolveSafeReturnOrigin(String(req.query.returnTo || ""));
+  const mobileRedirect = resolveSafeMobileRedirect(req.query.mobileRedirect);
 
   if (!clientId || !clientSecret) {
     return res.redirect(
-      `${returnTo}/login?oauthError=${encodeURIComponent(
-        "Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to mng_backend/.env."
-      )}`
+      buildOAuthErrorRedirect({
+        mobileRedirect,
+        returnTo,
+        message:
+          "Google OAuth is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to mng_backend/.env.",
+      })
     );
   }
 
-  const state = jwt.sign({ returnTo }, VERIFICATION_SECRET, { expiresIn: "10m" });
+  const state = jwt.sign(
+    mobileRedirect ? { returnTo, mobileRedirect } : { returnTo },
+    VERIFICATION_SECRET,
+    { expiresIn: "10m" }
+  );
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: callbackUrl,
@@ -323,25 +359,31 @@ router.get("/google", (req, res) => {
 router.get("/google/callback", async (req, res) => {
   const { code, state, error } = req.query;
   let returnTo = "http://localhost:3000";
+  let mobileRedirect = null;
 
   if (state) {
     try {
       const decoded = jwt.verify(String(state), VERIFICATION_SECRET);
       returnTo = resolveSafeReturnOrigin(decoded.returnTo);
+      mobileRedirect = resolveSafeMobileRedirect(decoded.mobileRedirect);
     } catch {
       return res.redirect(
-        `${returnTo}/login?oauthError=${encodeURIComponent(
-          "Google sign-in session expired. Please try again."
-        )}`
+        buildOAuthErrorRedirect({
+          mobileRedirect,
+          returnTo,
+          message: "Google sign-in session expired. Please try again.",
+        })
       );
     }
   }
 
   if (error || !code) {
     return res.redirect(
-      `${returnTo}/login?oauthError=${encodeURIComponent(
-        "Google sign-in was cancelled or denied."
-      )}`
+      buildOAuthErrorRedirect({
+        mobileRedirect,
+        returnTo,
+        message: "Google sign-in was cancelled or denied.",
+      })
     );
   }
 
@@ -351,9 +393,11 @@ router.get("/google/callback", async (req, res) => {
 
   if (!clientId || !clientSecret) {
     return res.redirect(
-      `${returnTo}/login?oauthError=${encodeURIComponent(
-        "Google OAuth is not configured on the server."
-      )}`
+      buildOAuthErrorRedirect({
+        mobileRedirect,
+        returnTo,
+        message: "Google OAuth is not configured on the server.",
+      })
     );
   }
 
@@ -421,14 +465,19 @@ router.get("/google/callback", async (req, res) => {
     }
 
     const appToken = signToken(user);
+    if (mobileRedirect) {
+      return res.redirect(appendQueryParam(mobileRedirect, "token", appToken));
+    }
     return res.redirect(
       `${returnTo}/auth/google/callback?token=${encodeURIComponent(appToken)}`
     );
   } catch (err) {
     return res.redirect(
-      `${returnTo}/login?oauthError=${encodeURIComponent(
-        err.message || "Google sign-in failed."
-      )}`
+      buildOAuthErrorRedirect({
+        mobileRedirect,
+        returnTo,
+        message: err.message || "Google sign-in failed.",
+      })
     );
   }
 });
