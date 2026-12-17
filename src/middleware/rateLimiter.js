@@ -80,7 +80,7 @@ export const apiRateLimiter = createRateLimiter({
 export const authRateLimiter = createRateLimiter({
   name: "auth",
   windowMs: 60 * 1000,
-  max: 3,
+  max: 100,
   message: "Too many authentication attempts. Please wait a minute before trying again.",
   keyGenerator: (req) => `ip:${getClientIp(req)}`,
 });
@@ -95,9 +95,10 @@ export const ocrRateLimiter = createRateLimiter({
 
 export const aiRateLimiter = createRateLimiter({
   name: "ai",
-  windowMs: 10 * 60 * 1000,
+  windowMs: 15 * 60 * 1000,
   max: 30,
-  message: "AI rate limit reached. Please wait a moment before sending another request.",
+  message: "AI rate limit reached. Please wait before sending another request.",
+  keyGenerator: (req) => `ip:${req.ip || req.socket?.remoteAddress || "unknown"}`,
 });
 
 export const supportRateLimiter = createRateLimiter({
