@@ -335,10 +335,7 @@ router.get("/groups/:groupId/documents", async (req, res, next) => {
     const folderIds = permittedFolders.map((folder) => folder._id);
     const directShares = isOwner
       ? await FamilyDocumentShare.find({ familyGroupId: group._id, $or: [{ ownerId: req.user._id }, { sharedWithUserIds: req.user._id }] }).lean()
-      : await FamilyDocumentShare.find({ familyGroupId: group._id, $or: [
-        { sharedWithUserIds: req.user._id },
-        { ownerId: req.user._id },
-      ] }).lean();
+      : await FamilyDocumentShare.find({ familyGroupId: group._id, sharedWithUserIds: req.user._id }).lean();
     const directIds = directShares.map((share) => share.documentId);
     const [folderDocs, directDocs, users] = await Promise.all([
       Document.find({ folderId: { $in: folderIds }, status: "active" }).lean(),
@@ -359,7 +356,10 @@ router.get("/groups/:groupId/documents", async (req, res, next) => {
     }).map((doc) => {
       const folder = folderMap.get(String(doc.folderId)) || null;
       const share = directShares.find((item) => String(item.documentId) === String(doc._id));
-      return { ...serializeSharedDocument(doc, folder, names.get(String(doc.userId))), shareType: share ? "document" : "folder", canRevokeShare: Boolean(share && (isOwner || String(share.ownerId) === String(req.user._id))) };
+      const sharedBy = share
+        ? names.get(String(share.ownerId))
+        : names.get(String(folder?.userId || doc.userId));
+      return { ...serializeSharedDocument(doc, folder, sharedBy), shareType: share ? "document" : "folder", canRevokeShare: Boolean(share && (isOwner || String(share.ownerId) === String(req.user._id))) };
     });
     res.json({ documents });
   } catch (err) { next(err); }
