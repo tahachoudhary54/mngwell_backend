@@ -427,11 +427,18 @@ export const VERIFIED_RENEWAL_CATALOG = [
     category: "Aadhaar Card",
     authority: "UIDAI (Unique Identification Authority of India)",
     officialUrl: "https://myaadhaar.uidai.gov.in/",
-    additionalSources: [{ label: "UIDAI Official Portal", url: "https://uidai.gov.in/" }],
+    additionalSources: [
+      { label: "UIDAI Official Portal", url: "https://uidai.gov.in/" },
+      { label: "UIDAI Enrolment & Update FAQ", url: "https://uidai.gov.in/en/contact-support/have-any-question/1014-faqs/enrolment-and-update/aadhaar-update.html" },
+    ],
     jurisdiction: "India (Central / UIDAI)",
-    lastVerifiedAt: "2026-12-16",
+    lastVerifiedAt: "2026-12-18",
     nameUpdateReference: {
       lastVerifiedAt: "2026-12-16",
+      feeVerifiedText:
+        "Demographic update (including name) performed separately at an authorized Aadhaar Enrolment Centre / Aadhaar Seva Kendra: ₹75. Biometric update performed separately: generally ₹125 (subject to applicable exemptions such as free mandatory child biometric updates at ages 5–7 and 15–17). Demographic update performed together with a biometric update: free under the current UIDAI fee schedule.",
+      updateLimitText:
+        "UIDAI permits a name update up to twice in a lifetime under normal rules. If a third update is needed after exhausting the limit, contact UIDAI helpline 1947 and request exception handling through your UIDAI Regional Office with your EID and supporting documents.",
       facts: {
         firstOrFullName: "UIDAI lists a Gazette notification as Proof of Identity for a change in first name or full name. UIDAI's current FAQ also asks for an old Proof of Identity showing the name currently on Aadhaar; the Gazette address should match the Aadhaar address.",
         minorCorrection: "Minor spelling or other name corrections are distinct from first-name/full-name changes. The Gazette rule should not be generalized to every correction; the accepted supporting document and handling depend on the exact correction and UIDAI's current rules.",
@@ -441,6 +448,7 @@ export const VERIFIED_RENEWAL_CATALOG = [
         unavailable: "The reference data does not establish the applicant's eligibility or confirm case-specific forms, fees, appointments, biometric requirements, or processing time. Verify these details with UIDAI before applying.",
       },
       sources: [
+        { label: "myAadhaar Official Portal (Appointments, Tracking & e-Aadhaar)", url: "https://myaadhaar.uidai.gov.in/" },
         { label: "UIDAI Enrolment & Update FAQ", url: "https://uidai.gov.in/hi/enrolment-and-update" },
         { label: "UIDAI List of Acceptable Documents", url: "https://uidai.gov.in/images/commdoc/List_of_Supporting_Document_for_Aadhaar_Enrolment_and_Update.pdf" },
         { label: "Aadhaar Enrolment and Update Amendment Regulations, 2024", url: "https://uidai.gov.in/images/The_Aadhaar_Enrolment_and_Update_Amendment_Regulations_2024_published_on_16_1_2024.pdf" },
@@ -448,43 +456,46 @@ export const VERIFIED_RENEWAL_CATALOG = [
       ],
     },
     requiredDocuments: [
-      { label: "Aadhaar number / active registered mobile number (for online OTP services)", mandatory: true },
+      { label: "Original Proof of Identity (PoI) containing your photograph and corrected/new name from UIDAI's current List of Acceptable Documents", mandatory: true },
       {
-        label: "Valid Proof of Address (PoA) / Proof of Identity (PoI) from UIDAI's official accepted list",
-        mandatory: true,
+        label: "Supporting relationship/event proof (such as a Marriage Certificate or Divorce Decree)",
+        mandatory: false,
+        condition: "Applies only in specific marriage/divorce cases where listed; not universally mandatory for every surname change",
       },
       {
-        label: "For first/full-name changes, UIDAI lists a Gazette notification as Proof of Identity; additional evidence depends on the case",
+        label: "Government Gazette Notification (with address matching Aadhaar) + old Proof of Identity with photograph showing the previous Aadhaar name",
         mandatory: false,
-        condition: "Applies to name changes as specified in UIDAI's accepted-document list and exception guidance; it is not a blanket requirement for every Aadhaar correction",
+        condition: "Applicable for first-name/full-name changes and exception-limit cases under UIDAI regulations; not required for minor spelling corrections",
       },
     ],
     governmentSteps: [
       {
-        text: "Identify which detail needs updating (address update or document refresh vs name/DOB/mobile/biometric change).",
+        text: "Confirm update channel: UIDAI's myAadhaar online demographic update covers Address updates and PoI/PoA document re-uploads, while Name changes/corrections must be submitted in person at an authorized Aadhaar Enrolment Centre / Aadhaar Seva Kendra (booking an appointment online only reserves a slot—it does not submit the name update).",
         mandatory: true,
       },
       {
-        text: "For eligible online address updates, sign in to myAadhaar with OTP, upload valid PoA, and pay the UIDAI update fee.",
-        mandatory: false,
-        condition: "Applies only when your mobile number is linked to Aadhaar and the update is address/document-refresh only.",
+        text: "Prepare original accepted documents based on the update type (standard PoI for minor spelling/surname corrections, Marriage Certificate/Divorce Decree only where applicable, or Gazette Notification + old-name photo PoI for first-name/full-name changes or post-limit exceptions).",
+        mandatory: true,
       },
       {
-        text: "For name, DOB, gender, mobile, or biometric changes, check UIDAI's current guidance for that update type; accepted evidence and the submission route can differ.",
-        mandatory: false,
-        condition: "Required for non-address demographic changes, mobile linking, or biometrics.",
+        text: "Visit the Aadhaar Enrolment Centre / Aadhaar Seva Kendra with original documents for scanning, operator entry, and biometric/OTP verification.",
+        mandatory: true,
       },
       {
-        text: "Track your URN status and download the updated e-Aadhaar PDF once approved.",
+        text: "Pay the prescribed fee (₹75 for a demographic update performed separately; free if performed together with a biometric update under the current fee schedule) and collect the acknowledgement slip carrying your URN / EID.",
+        mandatory: true,
+      },
+      {
+        text: "Processing times vary depending on UIDAI verification; track live status with your acknowledgement number on myaadhaar.uidai.gov.in and download the updated e-Aadhaar PDF once approved.",
         mandatory: true,
       },
     ],
     conditionalRequirements: [
-      "Aadhaar does not expire like a driving licence, but UIDAI recommends updating PoI/PoA documents periodically and keeping details consistent across IDs.",
-      "Update frequency limits apply to Name, Gender, and Date of Birth corrections under UIDAI rules.",
+      "Aadhaar name updates are permitted up to 2 times in a lifetime; further updates require UIDAI Regional Office exception review (call 1947 with EID).",
+      "Submitting supporting documents does not guarantee approval or a fixed turnaround time; UIDAI validates every request independently.",
     ],
     mngwellActions: [
-      "Upload the updated e-Aadhaar PDF to MngWell.",
+      "Upload the updated e-Aadhaar PDF to MngWell once received.",
       "Review extracted fields in MngWell to confirm previous name or address mismatch alerts clear.",
       "Archive the older Aadhaar copy.",
     ],
@@ -699,14 +710,24 @@ export function normalizeRenewalGuide(guide) {
       (g) => g.id === id || g.title.toLowerCase() === String(guide.title || "").toLowerCase()
     ) || null;
 
-  const rawDate = guide.lastVerifiedAt || guide.lastUpdated || catalogMatch?.lastVerifiedAt || null;
-  const formattedDate = formatHumanDate(rawDate);
-
   const rawSteps = Array.isArray(guide.governmentSteps)
     ? guide.governmentSteps
     : Array.isArray(guide.steps)
     ? guide.steps
     : [];
+
+  const catalogDateMs = catalogMatch?.lastVerifiedAt ? Date.parse(catalogMatch.lastVerifiedAt) : 0;
+  const guideDateRaw = guide.lastVerifiedAt || guide.lastUpdated || null;
+  const dbDateMs = guideDateRaw ? Date.parse(guideDateRaw) : 0;
+  // Never let stale cached database guides silently override newer official catalog guidance
+  const preferCatalog =
+    Boolean(catalogMatch) &&
+    (!dbDateMs || catalogDateMs > dbDateMs || rawSteps.some((s) => /in mngwell/i.test(String(s?.text || s))));
+
+  const rawDate = preferCatalog
+    ? catalogMatch.lastVerifiedAt
+    : guideDateRaw || catalogMatch?.lastVerifiedAt || null;
+  const formattedDate = formatHumanDate(rawDate);
 
   const dbStepsCleaned = rawSteps
     .map((step) => {
@@ -720,18 +741,16 @@ export function normalizeRenewalGuide(guide) {
     .filter((s) => s.text && !/\b(in|to|from)\s+mngwell\b/i.test(s.text));
 
   const governmentSteps =
-    dbStepsCleaned.length > 0 && !(catalogMatch && rawSteps.some((s) => /in mngwell/i.test(String(s?.text || s))))
+    !preferCatalog && dbStepsCleaned.length > 0
       ? dbStepsCleaned
       : catalogMatch?.governmentSteps || dbStepsCleaned;
 
-  const officialUrl =
-    guide.officialUrl ||
-    guide.officialLinks?.[0]?.url ||
-    catalogMatch?.officialUrl ||
-    null;
+  const officialUrl = preferCatalog
+    ? catalogMatch.officialUrl
+    : guide.officialUrl || guide.officialLinks?.[0]?.url || catalogMatch?.officialUrl || null;
 
   const requiredDocuments =
-    Array.isArray(guide.requiredDocuments) && guide.requiredDocuments.length > 0
+    !preferCatalog && Array.isArray(guide.requiredDocuments) && guide.requiredDocuments.length > 0
       ? guide.requiredDocuments.map((d) =>
           typeof d === "string" ? { label: d, mandatory: true } : d
         )
@@ -743,29 +762,39 @@ export function normalizeRenewalGuide(guide) {
     slug: guide.slug || id || catalogMatch?.id,
     title: catalogMatch && /vehicle insurance & puc/i.test(String(guide.title || ""))
       ? catalogMatch.title
+      : preferCatalog
+      ? catalogMatch.title
       : guide.title || catalogMatch?.title,
     category: guide.category || catalogMatch?.category || "Other",
-    authority: guide.authority || catalogMatch?.authority || "Relevant Official Authority",
+    authority: preferCatalog
+      ? catalogMatch.authority
+      : guide.authority || catalogMatch?.authority || "Relevant Official Authority",
     officialUrl,
     additionalSources:
-      Array.isArray(guide.additionalSources) && guide.additionalSources.length > 0
+      preferCatalog
+        ? catalogMatch.additionalSources || []
+        : Array.isArray(guide.additionalSources) && guide.additionalSources.length > 0
         ? guide.additionalSources
         : Array.isArray(guide.officialLinks) && guide.officialLinks.length > 1
         ? guide.officialLinks.slice(1)
         : catalogMatch?.additionalSources || [],
-    jurisdiction: guide.jurisdiction || catalogMatch?.jurisdiction || "Jurisdiction depends on issuing authority",
+    jurisdiction: preferCatalog
+      ? catalogMatch.jurisdiction
+      : guide.jurisdiction || catalogMatch?.jurisdiction || "Jurisdiction depends on issuing authority",
     lastVerifiedAt: rawDate ? String(rawDate).slice(0, 10) : null,
     lastUpdated: formattedDate || "Not verified",
     steps: governmentSteps.map((s) => s.text),
     governmentSteps,
     requiredDocuments,
     conditionalRequirements:
-      Array.isArray(guide.conditionalRequirements) && guide.conditionalRequirements.length > 0
+      !preferCatalog && Array.isArray(guide.conditionalRequirements) && guide.conditionalRequirements.length > 0
         ? guide.conditionalRequirements
         : catalogMatch?.conditionalRequirements || [],
-    nameUpdateReference: guide.nameUpdateReference || catalogMatch?.nameUpdateReference || null,
+    nameUpdateReference: preferCatalog
+      ? catalogMatch.nameUpdateReference || null
+      : guide.nameUpdateReference || catalogMatch?.nameUpdateReference || null,
     mngwellActions:
-      Array.isArray(guide.mngwellActions) && guide.mngwellActions.length > 0
+      !preferCatalog && Array.isArray(guide.mngwellActions) && guide.mngwellActions.length > 0
         ? guide.mngwellActions
         : catalogMatch?.mngwellActions || DEFAULT_MNGWELL_ACTIONS,
   };
@@ -786,19 +815,28 @@ export function getNormalizedRenewalGuides(guides = []) {
   return normalized;
 }
 
-export function buildAadhaarNameUpdateGuidance(question, guides = []) {
+export function buildAadhaarNameUpdateGuidance(question, guides = [], topicContext = "") {
   const sourceGuide = getNormalizedRenewalGuides(guides).find((guide) => guide.id === "aadhaar-update") ||
     normalizeRenewalGuide(VERIFIED_RENEWAL_CATALOG.find((guide) => guide.id === "aadhaar-update"));
   const reference = sourceGuide?.nameUpdateReference;
   if (!reference) return null;
 
   const lower = String(question || "").toLowerCase();
-  const isRelevant = /\bgazette\b/i.test(lower) ||
-    (/\b(aadhaar|aadhar|uidai)\b/i.test(lower) &&
-      /\b(name|naam)\b/i.test(lower) &&
-      /\b(limit|exceed|exceeded|beyond|correction|correct|typo|spelling|first|full|change|update)\b/i.test(lower));
-  if (!isRelevant) return null;
-  const asksLimit = /\b(limit|exceed|exceeded|beyond|third|more than twice|exception)\b/i.test(lower);
+  const combinedTopic = `${question || ""} ${topicContext || ""}`.toLowerCase();
+  const isGazetteQuestion = /\bgazette\b/i.test(lower);
+  const isAadhaarUpdateProcess =
+    /\b(aadhaar|aadhar|uidai)\b/i.test(combinedTopic) &&
+    (
+      (/\b(name|naam|spelling|typo|surname)\b/i.test(combinedTopic) &&
+        /\b(limit|exceed|exceeded|beyond|how\s+many\s+times|twice|correction|correct|typo|spelling|first|full|surname|change|update|cost|fee|fees|charge|charges|price|much|track|status|urn|documents?|required|needed|online|centre|center)\b/i.test(lower)) ||
+      /\b(?:update|name\s+update)\s+(?:cost|fee|fees|charge|charges|request|status|limit)\b/i.test(lower) ||
+      /\bhow\s+(?:to|do\s+i|can\s+i)\s+track\b.*\bupdate\b/i.test(lower)
+    );
+  if (!isGazetteQuestion && !isAadhaarUpdateProcess) return null;
+
+  const asksLimit = /\b(limit|exceed|exceeded|beyond|third|more than twice|exception|how\s+many\s+times|kitni\s+baar)\b/i.test(lower);
+  const asksFee = /\b(fee|fees|cost|charge|charges|price|how\s+much|rs\.?|rupees|₹|kitna\s+paisa|kharch)\b/i.test(lower);
+  const asksTracking = /\b(track|status|urn|srn|eid|acknowledg(?:e)?ment|check\s+.*update)\b/i.test(lower);
   const asksDefinition = /\b(what is|kya|meaning|define|gazette kya cheez)\b/i.test(lower) &&
     !/\b(aadhaar|aadhar|uidai|name change|name update)\b/i.test(lower);
   const asksGuarantee = /\b(guarantee|guaranteed|automatically|pakka)\b/i.test(lower);
@@ -806,45 +844,151 @@ export function buildAadhaarNameUpdateGuidance(question, guides = []) {
     !/\b(full|first)\s+name\b/i.test(lower);
   const asksFirstOrFull = /\b(first|full|complete|entire)\s+name\b/i.test(lower) ||
     /\bchange\s+(?:my\s+)?name\b/i.test(lower);
-  const hinglish = /\b(kya|kyu|kyun|hai|ho|se|mein|ka|ki|ke|hota|chahiye|naam|sakta|sakti|pakka)\b/i.test(lower);
-  const facts = hinglish ? {
-    firstOrFullName: "Haan—UIDAI ki list mein first-name ya full-name change ke liye Gazette notification Proof of Identity ke roop mein accepted hai. UIDAI FAQ purane Aadhaar wale naam ka old Proof of Identity bhi maangta hai; Gazette ka address Aadhaar address se match hona chahiye.",
-    minorCorrection: "Chhoti spelling ya doosri name correction, first/full-name change se alag hoti hai. Gazette rule har correction par automatically apply nahi hota; exact supporting document correction ke reason aur UIDAI ki current rules par depend karta hai.",
-    exceptionCases: "Exception cases mein UIDAI ki 2024 amendment first/full-name change ke liye naye naam ka Gazette aur purane naam ka photo wala Proof of Identity list karti hai. Situation ke hisaab se Divorce Decree, Adoption Certificate, ya Marriage Certificate bhi listed hain.",
-    limitExceeded: "UIDAI FAQ ke mutabik normal case mein naam do baar update ho sakta hai. Limit exceed hone par request reject ho jaaye, toh UIDAI 1947 par contact karke EID aur applicable documents ke saath Regional Office se exception processing maangne ko kehta hai. Approval automatic nahi hota.",
-    approval: "Gazette submit karne se Aadhaar update guaranteed nahi hota. UIDAI request ko verify aur validate karke accept ya reject karta hai.",
-    unavailable: "Available reference se aapki individual eligibility ya case-specific form, fee, appointment, biometric requirement, ya processing time confirm nahi hota. Apply karne se pehle UIDAI se verify karein.",
-  } : reference.facts;
+  const hinglish = /\b(kya|kyu|kyun|hai|ho|se|mein|ka|ki|ke|hota|chahiye|naam|sakta|sakti|pakka|batao|kaise)\b/i.test(lower);
 
-  const blocks = ["### Gazette and Aadhaar name updates"];
-  if (asksDefinition) {
-    blocks.push(hinglish
-      ? "Gazette ek official sarkari publication hota hai jisme government notifications publish hoti hain. Aadhaar ke liye UIDAI first ya full name change mein Gazette notification ko Proof of Identity ke roop mein list karta hai—lekin update approval guaranteed nahi hota."
-      : "A Gazette notification is an official government publication. For Aadhaar, UIDAI lists a Gazette notification as Proof of Identity for first-name or full-name changes. It is supporting evidence, not a guarantee that an update will be approved.");
-  } else if (asksFirstOrFull) {
-    blocks.push(`**${hinglish ? "First ya full name change" : "First-name or full-name change"}:** ${facts.firstOrFullName}`);
-  } else if (asksCorrection) {
-    blocks.push(`**${hinglish ? "Naam ki correction" : "Name correction"}:** ${facts.minorCorrection}`);
-  } else {
-    blocks.push(`**Gazette notification:** ${facts.firstOrFullName}`);
-    blocks.push(`**${hinglish ? "Naam ki correction" : "Name correction"}:** ${facts.minorCorrection}`);
+  // Route focused Gazette / guarantee / explicit limit-exceeded questions through the dedicated UIDAI Gazette reference block.
+  const isGazetteFocused =
+    isGazetteQuestion ||
+    asksGuarantee ||
+    (/\b(limit|exceed|exceeded|beyond)\b/i.test(lower) && !/\b(how\s+(?:to|can|do\s+i)|steps|fee|cost|track)\b/i.test(lower));
+
+  if (isGazetteFocused) {
+    const facts = hinglish ? {
+      firstOrFullName: "Haan—UIDAI ki list mein first-name ya full-name change ke liye Gazette notification Proof of Identity ke roop mein accepted hai. UIDAI FAQ purane Aadhaar wale naam ka old Proof of Identity bhi maangta hai; Gazette ka address Aadhaar address se match hona chahiye.",
+      minorCorrection: "Chhoti spelling ya doosri name correction, first/full-name change se alag hoti hai. Gazette rule har correction par automatically apply nahi hota; exact supporting document correction ke reason aur UIDAI ki current rules par depend karta hai.",
+      exceptionCases: "Exception cases mein UIDAI ki 2024 amendment first/full-name change ke liye naye naam ka Gazette aur purane naam ka photo wala Proof of Identity list karti hai. Situation ke hisaab se Divorce Decree, Adoption Certificate, ya Marriage Certificate bhi listed hain.",
+      limitExceeded: "UIDAI FAQ ke mutabik normal case mein naam do baar update ho sakta hai. Limit exceed hone par request reject ho jaaye, toh UIDAI 1947 par contact karke EID aur applicable documents ke saath Regional Office se exception processing maangne ko kehta hai. Approval automatic nahi hota.",
+      approval: "Gazette submit karne se Aadhaar update guaranteed nahi hota. UIDAI request ko verify aur validate karke accept ya reject karta hai.",
+      unavailable: "Available reference se aapki individual eligibility ya case-specific form, fee, appointment, biometric requirement, ya processing time confirm nahi hota. Apply karne se pehle UIDAI se verify karein.",
+    } : reference.facts;
+
+    const blocks = ["### Gazette and Aadhaar name updates"];
+    if (asksDefinition) {
+      blocks.push(hinglish
+        ? "Gazette ek official sarkari publication hota hai jisme government notifications publish hoti hain. Aadhaar ke liye UIDAI first ya full name change mein Gazette notification ko Proof of Identity ke roop mein list karta hai—lekin update approval guaranteed nahi hota."
+        : "A Gazette notification is an official government publication. For Aadhaar, UIDAI lists a Gazette notification as Proof of Identity for first-name or full-name changes. It is supporting evidence, not a guarantee that an update will be approved.");
+    } else if (asksFirstOrFull) {
+      blocks.push(`**${hinglish ? "First ya full name change" : "First-name or full-name change"}:** ${facts.firstOrFullName}`);
+    } else if (asksCorrection) {
+      blocks.push(`**${hinglish ? "Naam ki correction" : "Name correction"}:** ${facts.minorCorrection}`);
+    } else {
+      blocks.push(`**Gazette notification:** ${facts.firstOrFullName}`);
+      blocks.push(`**${hinglish ? "Naam ki correction" : "Name correction"}:** ${facts.minorCorrection}`);
+    }
+
+    if (asksLimit) {
+      blocks.push(`**${hinglish ? "Name-update limit exceed hone par" : "If the name-update limit is exceeded"}:** ${facts.limitExceeded}`);
+      blocks.push(`**${hinglish ? "Exception documents" : "Exception documents"}:** ${facts.exceptionCases}`);
+    } else if (!asksDefinition) {
+      blocks.push(`**${hinglish ? "Exception cases" : "Exception cases"}:** ${facts.exceptionCases}`);
+    }
+    if (asksGuarantee || !asksDefinition) blocks.push(`**Approval:** ${facts.approval}`);
+    if (!asksDefinition) blocks.push(facts.unavailable);
+
+    blocks.push(`**Official sources** (checked ${reference.lastVerifiedAt}):\n${reference.sources
+      .filter((source) => source.label.startsWith("UIDAI") || source.label.startsWith("Aadhaar") || (asksDefinition && source.label.startsWith("eGazette")))
+      .map((source) => `- [${source.label}](${source.url})`)
+      .join("\n")}`);
+    return {
+      answer: blocks.join("\n\n"),
+      sources: [],
+      requiresDocumentAccess: false,
+    };
   }
 
-  if (asksLimit) {
-    blocks.push(`**${hinglish ? "Name-update limit exceed hone par" : "If the name-update limit is exceeded"}:** ${facts.limitExceeded}`);
-    blocks.push(`**${hinglish ? "Exception documents" : "Exception documents"}:** ${facts.exceptionCases}`);
-  } else if (!asksDefinition) {
-    blocks.push(`**${hinglish ? "Exception cases" : "Exception cases"}:** ${facts.exceptionCases}`);
+  // Dedicated concise answers for targeted single-aspect questions (fee / limit / tracking)
+  const asksBroadHowTo = /\b(how\s+(?:can|do|to)\s+(?:i\s+)?(?:change|correct|update|fix)|steps|procedure|process|way\s+to)\b/i.test(lower);
+  if (asksFee && !asksBroadHowTo) {
+    return {
+      answer: [
+        "**Aadhaar Name Update Fee (UIDAI)**",
+        `- **Demographic update (including name) performed separately:** **₹75** at an authorized Aadhaar Enrolment Centre / Aadhaar Seva Kendra.`,
+        `- **Biometric update performed separately:** generally **₹125**, subject to applicable exemptions (such as free mandatory child biometric updates at ages 5–7 and 15–17).`,
+        `- **Demographic update performed together with a biometric update:** **free** under the current UIDAI fee schedule (no additional demographic fee is charged alongside a biometric update).`,
+        `- **Processing:** Processing times vary depending on UIDAI verification; you can track status using the **URN / EID / SRN** printed on your acknowledgement slip.`,
+        `**Official source** *(checked 18 December 2026)*\n- [UIDAI Official Portal](https://uidai.gov.in/)\n- [UIDAI Enrolment & Update FAQ](https://uidai.gov.in/en/contact-support/have-any-question/1014-faqs/enrolment-and-update/aadhaar-update.html)\n- [myAadhaar Portal](https://myaadhaar.uidai.gov.in/)`,
+      ].join("\n\n"),
+      sources: [],
+      requiresDocumentAccess: false,
+    };
   }
-  if (asksGuarantee || !asksDefinition) blocks.push(`**Approval:** ${facts.approval}`);
-  if (!asksDefinition) blocks.push(facts.unavailable);
 
-  blocks.push(`**Official sources** (checked ${reference.lastVerifiedAt}):\n${reference.sources
-    .filter((source) => source.label.startsWith("UIDAI") || source.label.startsWith("Aadhaar") || (asksDefinition && source.label.startsWith("eGazette")))
-    .map((source) => `- [${source.label}](${source.url})`)
-    .join("\n")}`);
+  if (asksLimit && !asksBroadHowTo) {
+    return {
+      answer: [
+        "**Aadhaar Name Update Limit & Exception Process (UIDAI)**",
+        `- **Permitted lifetime limit:** Under UIDAI rules, you can normally update your name on Aadhaar a maximum of **twice (2 times)** in a lifetime.`,
+        `- **If the limit is exceeded:** Standard updates at a centre are blocked. Contact UIDAI helpline **1947** and request **exception processing** through your **UIDAI Regional Office** using your Enrolment/Update ID (**EID**) and supporting documents (such as a Government Gazette Notification of the new name together with an old Proof of Identity bearing your photo and previous Aadhaar name, or a Marriage Certificate / Divorce Decree / Adoption Certificate as applicable).`,
+        `- **Approval & timeline:** Exception handling is reviewed case-by-case by UIDAI and is not an automatic approval; processing times vary and status can be tracked with your acknowledgement number.`,
+        `**Official source** *(checked 18 December 2026)*\n- [UIDAI Enrolment & Update FAQ](https://uidai.gov.in/en/contact-support/have-any-question/1014-faqs/enrolment-and-update/aadhaar-update.html)\n- [Aadhaar Amendment Regulations, 2024](https://uidai.gov.in/images/The_Aadhaar_Enrolment_and_Update_Amendment_Regulations_2024_published_on_16_1_2024.pdf)`,
+      ].join("\n\n"),
+      sources: [],
+      requiresDocumentAccess: false,
+    };
+  }
+
+  if (asksTracking && !asksBroadHowTo) {
+    return {
+      answer: [
+        "**How to Track Your Aadhaar Update Request**",
+        `1. Keep the **acknowledgement slip** provided after your submission; it contains your **URN** (Update Request Number), **EID** (Enrolment ID), or **SRN**.`,
+        `2. Visit the official **myAadhaar** portal and open **Check Enrolment & Update Status**.`,
+        `3. Enter your **EID / URN / SRN** and captcha—processing times vary by UIDAI verification, so check status online rather than assuming a fixed number of days.`,
+        `4. Once approved by UIDAI, log in to ` + "`myaadhaar.uidai.gov.in`" + ` with your Aadhaar number and registered-mobile OTP to download your updated **e-Aadhaar PDF**.`,
+        `**Official source** *(checked 18 December 2026)*\n- [myAadhaar Status & e-Aadhaar Portal](https://myaadhaar.uidai.gov.in/)`,
+      ].join("\n\n"),
+      sources: [],
+      requiresDocumentAccess: false,
+    };
+  }
+
+  // Full structured UIDAI procedure guide (for "how to change my name in Aadhaar", spelling mistake, surname, first/full name, or required docs)
   return {
-    answer: blocks.join("\n\n"),
+    answer: [
+      "**How to change your name on Aadhaar**",
+      [
+        "**1. Where to apply**",
+        "- Aadhaar name changes and demographic name corrections must be submitted **in person** at an authorized **Aadhaar Enrolment / Update Centre** or **Aadhaar Seva Kendra (ASK)** with original supporting documents. UIDAI's `myAadhaar` online demographic flow does not support standalone name updates (it covers Address updates and PoI/PoA document re-uploads).",
+        "- **Online appointment booking vs name submission:** Booking an appointment online on `myaadhaar.uidai.gov.in` only reserves a time slot at an Aadhaar Seva Kendra—it does **not** submit or complete your name update online.",
+      ].join("\n"),
+      [
+        "**2. Documents required** *(from UIDAI's current List of Acceptable Documents)*",
+        "- **Minor spelling correction:** Submit an accepted original **Proof of Identity (PoI)** containing your photograph and the correct spelling (no Gazette or marriage certificate is needed).",
+        "- **Surname change:** Submit an accepted original **Proof of Identity (PoI)** reflecting the updated surname. A Marriage Certificate or Divorce Decree may apply in specific marriage/divorce cases where listed by UIDAI, but is **not universally mandatory for every surname change**.",
+        "- **First-name change / Full-name change:** Submit a **Government Gazette Notification** publishing the new name (with address matching your Aadhaar) **together with an old Proof of Identity with photograph** showing the existing Aadhaar name.",
+        "- **Beyond permitted update limit:** Name updates are normally capped at **2 times in a lifetime**. Requests beyond the limit require contacting UIDAI (**1947**) and submitting an exception request to your **UIDAI Regional Office** with your **EID** and supporting documents (such as the Gazette Notification and old-name photo PoI, or applicable Marriage/Divorce/Adoption certificate).",
+      ].join("\n"),
+      [
+        "**3. Steps**",
+        "1. Verify which category fits your request (minor spelling fix, surname update, first/full-name change, or post-limit exception) and gather the corresponding original accepted documents.",
+        "2. Optionally book a centre time slot online via `myaadhaar.uidai.gov.in` (this reserves your visit only; the update is submitted at the centre), or visit an authorized Aadhaar Enrolment Centre / ASK directly.",
+        "3. Present your original documents at the counter; the operator scans them, enters the updated name, and completes biometric/OTP authentication.",
+        "4. Check the preview on the operator screen before submitting, pay any applicable fee, and collect the **acknowledgement slip** containing your **URN / EID**.",
+      ].join("\n"),
+      [
+        "**4. Fees and processing**",
+        "- **Demographic update (including name) performed separately:** **₹75** at an authorized centre.",
+        "- **Biometric update performed separately:** generally **₹125**, subject to applicable exemptions (for example, free mandatory biometric updates for children at eligible ages).",
+        "- **Demographic update performed together with a biometric update:** **free** under UIDAI's current fee schedule (you do not pay a separate fee for the name update when performed alongside a biometric update).",
+        "- **Processing timeline:** Processing times vary depending on UIDAI verification and document validation; no fixed number of days or automatic approval is guaranteed. You can track progress anytime using the acknowledgement number.",
+      ].join("\n"),
+      [
+        "**5. After submission**",
+        "- Use your **URN / EID / SRN** from the acknowledgement slip under **Check Enrolment & Update Status** on `myaadhaar.uidai.gov.in` to follow verification progress.",
+        "- Once UIDAI approves the update, sign in to `myaadhaar.uidai.gov.in` using OTP verification to download your updated **e-Aadhaar PDF**.",
+      ].join("\n"),
+      [
+        "**Official source** *(checked 18 December 2026)*",
+        "- [myAadhaar Official Portal (Appointments, Status & e-Aadhaar)](https://myaadhaar.uidai.gov.in/)",
+        "- [UIDAI Enrolment & Update FAQ](https://uidai.gov.in/en/contact-support/have-any-question/1014-faqs/enrolment-and-update/aadhaar-update.html)",
+        "- [UIDAI List of Acceptable Supporting Documents](https://uidai.gov.in/images/commdoc/List_of_Supporting_Document_for_Aadhaar_Enrolment_and_Update.pdf)",
+        "- [Aadhaar Amendment Regulations, 2024](https://uidai.gov.in/images/The_Aadhaar_Enrolment_and_Update_Amendment_Regulations_2024_published_on_16_1_2024.pdf)",
+      ].join("\n"),
+      [
+        "**How MngWell can help** *(separate optional vault tools — MngWell is independent and is not affiliated with UIDAI)*",
+        "- After UIDAI approves your update, you can upload your updated e-Aadhaar PDF to MngWell, check extracted fields, and verify name consistency against your other saved documents.",
+      ].join("\n"),
+    ].join("\n\n"),
     sources: [],
     requiresDocumentAccess: false,
   };

@@ -25,12 +25,44 @@ const documentSchema = new mongoose.Schema(
     extractedFields: {
       fullName: { type: String },
       careOf: { type: String },
+      fatherName: { type: String },
+      motherName: { type: String },
+      gender: { type: String },
+      email: { type: String },
+      mobileNumber: { type: String },
       address: { type: String },
       vehicleNumber: { type: String },
       documentNumber: { type: String },
       dateOfBirth: { type: String },
       age: { type: Number },
       customFields: [{ name: { type: String, trim: true }, value: { type: String } }],
+    },
+    // Preserved snapshot of OCR values prior to explicit manual corrections.
+    originalOcrFields: { type: mongoose.Schema.Types.Mixed, default: null },
+    fieldCorrections: [
+      {
+        fieldName: { type: String, required: true, trim: true },
+        originalValue: { type: String, default: "" },
+        correctedValue: { type: String, default: "" },
+        reason: { type: String, default: "" },
+        correctedAt: { type: Date, default: Date.now },
+      },
+    ],
+    identityGroup: {
+      personId: { type: mongoose.Schema.Types.ObjectId, ref: 'PersonIdentity', default: null },
+      id: { type: String, trim: true, default: "unknown" },
+      label: { type: String, trim: true, default: "Unknown / Unassigned" },
+      relation: {
+        type: String,
+        enum: ["self", "father", "mother", "brother", "sister", "sibling", "spouse", "child", "other", "unknown"],
+        default: "unknown",
+      },
+      status: {
+        type: String,
+        enum: ["assigned", "unknown"],
+        default: "unknown",
+      },
+      updatedAt: { type: Date, default: null },
     },
     ocrText: { type: String, default: "" },
     pages: [

@@ -13,6 +13,7 @@ import notificationRoutes from "./routes/notifications.js";
 import whatsappAdminRoutes from "./routes/whatsappAdmin.js";
 import securityRoutes from "./routes/security.js";
 import warrantyClaimRoutes from "./routes/warrantyClaims.js";
+import consistencyRoutes from "./routes/consistency.js";
 import {
   aiRateLimiter,
   apiRateLimiter,
@@ -64,10 +65,22 @@ app.use("/api/support", supportRateLimiter, supportRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/security", securityRoutes);
 app.use("/api/warranty-claims", warrantyClaimRoutes);
+app.use("/api/consistency", consistencyRoutes);
 
 app.use((err, _req, res, _next) => {
-  console.error(err);
-  res.status(500).json({ error: "Unexpected server error." });
+  console.error("[Server Error]", err?.name || "Error", err?.message || err);
+  if (
+    err?.name === "MongooseServerSelectionError" ||
+    err?.name === "MongoNetworkError" ||
+    err?.name === "MongoNotConnectedError" ||
+    /buffering timed out/i.test(err?.message || "")
+  ) {
+    return res.status(503).json({
+      error: "Database connection is temporarily unavailable. Please try again shortly.",
+      code: "DATABASE_UNAVAILABLE",
+    });
+  }
+  return res.status(500).json({ error: "Unexpected server error." });
 });
 
 connectDb()

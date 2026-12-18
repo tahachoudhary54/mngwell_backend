@@ -52,7 +52,10 @@ router.post("/ask", async (req, res, next) => {
           req.user.preferences?.language || "en"
         );
 
-    if (classification.intent === "clarification") {
+    if (
+      classification.intent === "clarification" ||
+      (classification.needsClarification && !classification.requiresDocumentAccess)
+    ) {
       const clarification = answerNonProtectedIntent(q, classification, INDIA_RENEWAL_GUIDES, history);
       if (responseLanguage && clarification?.answer) {
         clarification.answer = await translateAssistantAnswer(
@@ -184,6 +187,7 @@ router.post("/ask", async (req, res, next) => {
         "document_list",
         "expired_document_list",
       ].includes(classification.subIntent) ||
+      (classification.subIntent === "missing_info" && !classification.documentCategory) ||
       (classification.subIntent === "expiry_check" &&
         Boolean(classification.resolvedFollowUpTopic) &&
         !classification.documentCategory);
@@ -320,6 +324,17 @@ router.post("/ask", async (req, res, next) => {
       requiresDocumentAccess: true,
     }));
   } catch (err) {
+    if (
+      err?.name === "MongooseServerSelectionError" ||
+      err?.name === "MongoNetworkError" ||
+      err?.name === "MongoNotConnectedError" ||
+      /buffering timed out/i.test(err?.message || "")
+    ) {
+      return res.status(503).json({
+        error: "Database connection is temporarily unavailable. Please try again shortly.",
+        code: "DATABASE_UNAVAILABLE",
+      });
+    }
     return next(err);
   }
 });

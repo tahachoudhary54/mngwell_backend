@@ -24,6 +24,13 @@ import {
 } from "../config/email.js";
 import { dispatchDueReminderForDocument } from "../services/expiryReminders.js";
 import { ocrRateLimiter } from "../middleware/rateLimiter.js";
+import { ConsistencyResolution } from "../models/ConsistencyResolution.js";
+import { persistConsistencyReport } from '../services/consistencyPersistence.js';
+import { resolvePersonAssignment, migratePersonAssignments } from '../services/personIdentityService.js';
+import {
+  buildConsistencyReport,
+  normalizeIdentityGroup,
+} from "../services/consistencyEngine.js";
 
 const router = Router();
 
@@ -74,6 +81,12 @@ router.post("/ocr", requireAuth, ocrRateLimiter, upload.single("file"), async (r
         docType: "",
         fields: {
           fullName: "",
+          careOf: "",
+          fatherName: "",
+          motherName: "",
+          gender: "",
+          email: "",
+          mobileNumber: "",
           dateOfBirth: "",
           age: null,
           address: "",
@@ -93,7 +106,7 @@ router.post("/ocr", requireAuth, ocrRateLimiter, upload.single("file"), async (r
 
 router.use(requireAuth);
 
-async function getLockedFolderIds(req) {
+export async function getLockedFolderIds(req) {
   const protectedFolders = await Folder.find({
     userId: req.user._id,
     isProtected: true,
@@ -108,7 +121,7 @@ async function getLockedFolderIds(req) {
   );
 }
 
-async function blockIfFolderLocked(req, res, folderId, lockedSet = null) {
+export async function blockIfFolderLocked(req, res, folderId, lockedSet = null) {
   const locked = lockedSet || (await getLockedFolderIds(req));
   const key = String(folderId);
   if (!locked.has(key)) return false;
@@ -129,29 +142,46 @@ async function blockIfFolderLocked(req, res, folderId, lockedSet = null) {
   return true;
 }
 
-function detectMismatches(userDocs) {
-  const active = userDocs.filter((d) => d.status === "active");
-  if (active.length < 2) return [];
-
-  const mismatches = [];
-  for (const [key, label] of [
-    ["fullName", "Name spelling"],
-    ["address", "Address"],
-    ["vehicleNumber", "Vehicle registration"],
-  ]) {
-    const entries = active
-      .filter((d) => d.extractedFields?.[key]?.trim())
-      .map((d) => ({
-        docId: String(d._id),
-        docTitle: d.title,
-        value: d.extractedFields[key].trim(),
-      }));
-    const unique = [...new Set(entries.map((e) => e.value.toLowerCase()))];
-    if (unique.length > 1) {
-      mismatches.push({ field: label, entries });
-    }
+async function refreshDocumentIssues(req) {
+  try {
+    const locked = await getLockedFolderIds(req);
+    const [docs, folders] = await Promise.all([
+      Document.find({ userId: req.user._id, folderId: { $nin: [...locked] } }).lean(),
+      Folder.find({ userId: req.user._id }).select('name').lean(),
+    ]);
+    const accessible = docs.filter(d => !locked.has(String(d.folderId)));
+    await migratePersonAssignments(req.user._id, accessible);
+    const resolutions = await ConsistencyResolution.find({ userId: req.user._id,
+      documentIds: { $not: { $elemMatch: { $nin: accessible.map(d => d._id) } } },
+    }).lean();
+    await persistConsistencyReport(req.user._id, accessible, resolutions, folders);
+    return true;
+  } catch {
+    console.error('Document consistency refresh failed; dashboard will retry.');
+    return false;
   }
-  return mismatches;
+}
+
+function detectMismatches(userDocs, resolutions = []) {
+  const report = buildConsistencyReport(userDocs, resolutions, []);
+  return report.mismatches
+    .filter((m) => m.reviewStatus !== "resolved" && m.reviewStatus !== "ignored")
+    .map((m) => ({
+      id: m.id,
+      pairKey: m.pairKey,
+      field: m.fieldLabel,
+      fieldKey: m.fieldKey,
+      identityGroupId: m.identityGroupId,
+      identityGroupLabel: m.identityGroupLabel,
+      severity: m.severity,
+      differenceKind: m.differenceKind,
+      explanation: m.explanation,
+      entries: m.documents.map((d) => ({
+        docId: d.docId,
+        docTitle: d.docTitle,
+        value: d.value,
+      })),
+    }));
 }
 
 const RELATED_CATEGORY_GROUPS = [
@@ -291,9 +321,12 @@ router.get("/relationship-graph", async (req, res, next) => {
 
 router.get("/", async (req, res, next) => {
   try {
-    const [userDocs, lockedIds] = await Promise.all([
+    const [userDocs, lockedIds, resolutions] = await Promise.all([
       Document.find({ userId: req.user._id }).sort({ createdAt: -1 }).lean(),
       getLockedFolderIds(req),
+      mongoose.connection?.readyState === 1
+        ? ConsistencyResolution.find({ userId: req.user._id }).lean().catch(() => [])
+        : Promise.resolve([]),
     ]);
     const { folderId, status } = req.query;
 
@@ -304,6 +337,7 @@ router.get("/", async (req, res, next) => {
     const accessibleDocs = userDocs.filter(
       (d) => !lockedIds.has(String(d.folderId))
     );
+    await migratePersonAssignments(req.user._id, accessibleDocs);
 
     const filtered = accessibleDocs.filter((d) => {
       if (folderId && String(d.folderId) !== String(folderId)) return false;
@@ -313,7 +347,7 @@ router.get("/", async (req, res, next) => {
 
     return res.json({
       documents: filtered,
-      mismatches: detectMismatches(accessibleDocs),
+      mismatches: detectMismatches(accessibleDocs, resolutions),
       lockedFolderIds: [...lockedIds],
     });
   } catch (err) {
@@ -351,12 +385,18 @@ router.post("/", upload.single("file"), async (req, res, next) => {
       expiryDate,
       fullName,
       careOf,
+      fatherName,
+      motherName,
+      gender,
+      email,
+      mobileNumber,
       address,
       vehicleNumber,
       documentNumber,
       dateOfBirth,
       age,
       customFields,
+      identityGroup,
     } = req.body || {};
 
     const trimmedTitle = String(title || req.file?.originalname || "").trim();
@@ -411,6 +451,43 @@ router.post("/", upload.single("file"), async (req, res, next) => {
       cloudinaryResourceType = uploaded.resource_type;
     }
 
+    const parsedExtractedFields = {
+      fullName: fullName?.trim() || undefined,
+      careOf: careOf?.trim() || undefined,
+      fatherName: fatherName?.trim() || undefined,
+      motherName: motherName?.trim() || undefined,
+      gender: gender?.trim() || undefined,
+      email: email?.trim() ? String(email).trim().toLowerCase() : undefined,
+      mobileNumber: mobileNumber?.trim() || undefined,
+      address: address?.trim() || undefined,
+      vehicleNumber: vehicleNumber?.trim() || undefined,
+      documentNumber: documentNumber?.trim() || undefined,
+      dateOfBirth: dateOfBirth || undefined,
+      age: age !== undefined && age !== "" ? Number(age) : undefined,
+      customFields: (() => {
+        try {
+          const parsed = typeof customFields === "string" ? JSON.parse(customFields) : customFields;
+          return Array.isArray(parsed)
+            ? parsed.filter((field) => field?.name?.trim()).map((field) => ({ name: field.name.trim(), value: String(field.value || "") }))
+            : undefined;
+        } catch {
+          return undefined;
+        }
+      })(),
+    };
+
+    const rawIdentityGroup = (() => {
+      try {
+        const raw =
+          typeof identityGroup === "string" ? JSON.parse(identityGroup) : identityGroup;
+        return raw && typeof raw === "object"
+          ? raw : null;
+      } catch {
+        return null;
+      }
+    })();
+    const parsedIdentityGroup = await resolvePersonAssignment(req.user._id, rawIdentityGroup);
+
     const doc = await Document.create({
       userId: req.user._id,
       folderId: targetFolder._id,
@@ -422,25 +499,9 @@ router.post("/", upload.single("file"), async (req, res, next) => {
       cloudinaryResourceType,
       expiryDate: expiryDate || null,
       confirmed: Boolean(expiryDate),
-      extractedFields: {
-        fullName: fullName?.trim() || undefined,
-        careOf: careOf?.trim() || undefined,
-        address: address?.trim() || undefined,
-        vehicleNumber: vehicleNumber?.trim() || undefined,
-        documentNumber: documentNumber?.trim() || undefined,
-        dateOfBirth: dateOfBirth || undefined,
-        age: age !== undefined && age !== "" ? Number(age) : undefined,
-        customFields: (() => {
-          try {
-            const parsed = typeof customFields === "string" ? JSON.parse(customFields) : customFields;
-            return Array.isArray(parsed)
-              ? parsed.filter((field) => field?.name?.trim()).map((field) => ({ name: field.name.trim(), value: String(field.value || "") }))
-              : undefined;
-          } catch {
-            return undefined;
-          }
-        })(),
-      },
+      extractedFields: parsedExtractedFields,
+      originalOcrFields: { ...parsedExtractedFields },
+      identityGroup: parsedIdentityGroup,
       ocrText: String(req.body?.ocrText || "").trim().slice(0, 50000),
       pages: (() => {
         try {
@@ -471,7 +532,8 @@ router.post("/", upload.single("file"), async (req, res, next) => {
       console.error("Could not check reminder after document creation:", error.message);
     });
 
-    return res.status(201).json({ document: doc });
+    const consistencyUpdated = await refreshDocumentIssues(req);
+    return res.status(201).json({ document: doc, consistencyUpdated });
   } catch (err) {
     return next(err);
   }
@@ -479,7 +541,7 @@ router.post("/", upload.single("file"), async (req, res, next) => {
 
 router.patch("/:id/confirm", async (req, res, next) => {
   try {
-    const { title, expiryDate, extractedFields } = req.body || {};
+    const { title, expiryDate, extractedFields, identityGroup } = req.body || {};
     const doc = await Document.findOne({
       _id: req.params.id,
       userId: req.user._id,
@@ -499,8 +561,53 @@ router.patch("/:id/confirm", async (req, res, next) => {
       doc.title = trimmedTitle;
     }
     if (expiryDate !== undefined) doc.expiryDate = expiryDate || null;
+    if (identityGroup && typeof identityGroup === "object") {
+      doc.identityGroup = await resolvePersonAssignment(req.user._id, identityGroup, doc.identityGroup);
+    }
     if (extractedFields && typeof extractedFields === "object") {
-      doc.extractedFields = { ...doc.extractedFields, ...extractedFields };
+      const existing = doc.extractedFields?.toObject
+        ? doc.extractedFields.toObject()
+        : doc.extractedFields || {};
+      // Preserve initial OCR values separately before overwriting extractedFields
+      if (!doc.originalOcrFields || typeof doc.originalOcrFields !== "object") {
+        doc.originalOcrFields = { ...existing };
+        doc.markModified("originalOcrFields");
+      }
+      const nextFields = { ...existing, ...extractedFields };
+      if (nextFields.mobileNumber !== undefined) {
+        nextFields.mobileNumber = String(nextFields.mobileNumber || "").trim();
+      }
+      if (nextFields.email !== undefined) {
+        nextFields.email = String(nextFields.email || "").trim().toLowerCase();
+      }
+      const auditNow = new Date();
+      for (const fieldKey of [
+        "fullName",
+        "careOf",
+        "fatherName",
+        "motherName",
+        "gender",
+        "email",
+        "mobileNumber",
+        "address",
+        "vehicleNumber",
+        "documentNumber",
+        "dateOfBirth",
+      ]) {
+        const beforeVal = String(existing[fieldKey] ?? "").trim();
+        const afterVal = String(nextFields[fieldKey] ?? "").trim();
+        if (extractedFields[fieldKey] !== undefined && beforeVal !== afterVal) {
+          doc.fieldCorrections = doc.fieldCorrections || [];
+          doc.fieldCorrections.push({
+            fieldName: fieldKey,
+            originalValue: String(doc.originalOcrFields?.[fieldKey] ?? beforeVal),
+            correctedValue: afterVal,
+            reason: "Manual edit in document review",
+            correctedAt: auditNow,
+          });
+        }
+      }
+      doc.extractedFields = nextFields;
     }
     doc.confirmed = true;
     await doc.save();
@@ -508,7 +615,8 @@ router.patch("/:id/confirm", async (req, res, next) => {
       console.error("Could not check reminder after document confirmation:", error.message);
     });
 
-    return res.json({ document: doc });
+    const consistencyUpdated = await refreshDocumentIssues(req);
+    return res.json({ document: doc, consistencyUpdated });
   } catch (err) {
     return next(err);
   }
@@ -639,12 +747,16 @@ router.post("/:id/renew", async (req, res, next) => {
       expiryDate: newExpiryDate,
       confirmed: true,
       extractedFields: oldDoc.extractedFields,
+      identityGroup: oldDoc.identityGroup,
+      originalOcrFields: oldDoc.originalOcrFields,
       reminders: oldDoc.reminders,
       status: "active",
     });
 
+    const consistencyUpdated = await refreshDocumentIssues(req);
     return res.status(201).json({
       renewedDocument: replacement,
+      consistencyUpdated,
       archivedDocumentId: String(oldDoc._id),
     });
   } catch (err) {
@@ -761,10 +873,15 @@ router.delete("/:id", async (req, res, next) => {
       { userId: req.user._id },
       { $pull: { relatedDocumentIds: target._id } }
     );
+    await refreshDocumentIssues(req);
     return res.json({ deleted: true });
   } catch (err) {
     return next(err);
   }
 });
 
+router.use((err, req, res, next) => {
+  if (err.status === 400 || err.status === 404 || err.status === 409) return res.status(err.status).json({ error: err.message });
+  return next(err);
+});
 export default router;

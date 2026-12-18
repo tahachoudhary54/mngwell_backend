@@ -93,6 +93,128 @@ function repairMarkdownTables(markdown) {
   return output.join("\n");
 }
 
+function cleanProceduralFormattingAndDedupe(markdown) {
+  const separatorPattern = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/;
+  const lines = String(markdown || "").split("\n");
+
+  // 1. Strip orphan broken pipe separator lines not part of a valid header+separator pair
+  const cleanedTableLines = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (separatorPattern.test(line)) {
+      const prev = cleanedTableLines[cleanedTableLines.length - 1] || "";
+      if (!prev.includes("|") || !prev.trim()) continue;
+    }
+    cleanedTableLines.push(line);
+  }
+
+  // 2. Collapse repeated step prefixes (e.g. "1. 1. Visit..." or "1. Step 1: Visit..."),
+  // deduplicate consecutive identical checklist/step entries, and preserve outer/nested list numbering separately.
+  const dedupedLines = [];
+  const orderedByIndent = new Map();
+  const bulletsByIndent = new Map();
+  const clearIndentLevelsAtOrBelow = (minIndent) => {
+    for (const key of orderedByIndent.keys()) {
+      if (key >= minIndent) orderedByIndent.delete(key);
+    }
+    for (const key of bulletsByIndent.keys()) {
+      if (key >= minIndent) bulletsByIndent.delete(key);
+    }
+  };
+
+  for (const rawLine of cleanedTableLines) {
+    const line = rawLine.replace(
+      /^(\s*)\d+[.)]\s+(?:(?:\d+[.)]|step\s*\d+\s*[:.)-])\s+)+/i,
+      "$11. "
+    );
+
+    const ordMatch = line.match(/^(\s*)(\d+)[.)]\s+(.+)$/);
+    if (ordMatch) {
+      const [, indent, , body] = ordMatch;
+      const level = indent.length;
+      const key = body.toLowerCase().replace(/\s+/g, " ").trim();
+      for (const depth of orderedByIndent.keys()) {
+        if (depth > level) orderedByIndent.delete(depth);
+      }
+      for (const depth of bulletsByIndent.keys()) {
+        if (depth >= level) bulletsByIndent.delete(depth);
+      }
+      let state = orderedByIndent.get(level);
+      if (!state) {
+        state = { count: 0, seen: new Set() };
+        orderedByIndent.set(level, state);
+      }
+      if (state.seen.has(key)) continue;
+      state.seen.add(key);
+      state.count += 1;
+      dedupedLines.push(`${indent}${state.count}. ${body}`);
+      continue;
+    }
+
+    const bulletMatch = line.match(/^(\s*)[-*]\s+(.+)$/);
+    if (bulletMatch) {
+      const level = bulletMatch[1].length;
+      const key = bulletMatch[2].toLowerCase().replace(/\s+/g, " ").trim();
+      // Nested bullets (indent > 0 or directly under an active top-level ordered list) do NOT reset outer numbering
+      if (level === 0 && !orderedByIndent.has(0)) {
+        clearIndentLevelsAtOrBelow(1);
+      } else {
+        for (const depth of orderedByIndent.keys()) {
+          if (depth > level) orderedByIndent.delete(depth);
+        }
+      }
+      let seenSet = bulletsByIndent.get(level);
+      if (!seenSet) {
+        seenSet = new Set();
+        bulletsByIndent.set(level, seenSet);
+      }
+      if (seenSet.has(key)) continue;
+      seenSet.add(key);
+      dedupedLines.push(line);
+      continue;
+    }
+
+    if (line.trim() !== "") {
+      const leadingSpaces = line.match(/^(\s*)/)[1].length;
+      // Indented continuation paragraph inside a list item leaves shallower ordered lists intact
+      clearIndentLevelsAtOrBelow(leadingSpaces > 0 ? leadingSpaces : 0);
+    }
+    dedupedLines.push(line);
+  }
+
+  // 3. Remove duplicated headings/sections with identical normalized body content
+  const sections = [];
+  let current = { heading: null, headingKey: "", lines: [] };
+  for (const line of dedupedLines) {
+    const isHeading = /^(?:#{1,4}\s+\S|\*\*[^*\n]{2,80}\*\*\s*(?:\*\([^)\n]+\)\*)?\s*$)/.test(line.trim());
+    if (isHeading && (current.heading || current.lines.some((l) => l.trim()))) {
+      sections.push(current);
+      current = { heading: line, headingKey: line.toLowerCase().replace(/[^a-z0-9]+/g, ""), lines: [] };
+    } else if (isHeading && !current.heading) {
+      current.heading = line;
+      current.headingKey = line.toLowerCase().replace(/[^a-z0-9]+/g, "");
+    } else {
+      current.lines.push(line);
+    }
+  }
+  if (current.heading || current.lines.some((l) => l.trim())) {
+    sections.push(current);
+  }
+
+  const seenSections = new Set();
+  const finalBlocks = [];
+  for (const sec of sections) {
+    const bodyText = sec.lines.join("\n").trim();
+    const sig = `${sec.headingKey}::${bodyText.toLowerCase().replace(/\s+/g, " ")}`;
+    if (sec.headingKey && seenSections.has(sig)) continue;
+    if (sec.headingKey) seenSections.add(sig);
+    if (sec.heading) finalBlocks.push(sec.heading);
+    if (bodyText) finalBlocks.push(bodyText);
+  }
+
+  return finalBlocks.join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 /** Converts common HTML-style model formatting into safe, readable Markdown. */
 export function normalizeAssistantAnswer(answer) {
   if (answer == null) return "";
@@ -126,7 +248,7 @@ export function normalizeAssistantAnswer(answer) {
     .replace(/\n[ \t]+/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  return repairMarkdownTables(text);
+  return cleanProceduralFormattingAndDedupe(repairMarkdownTables(text));
 }
 
 export function normalizeAssistantResponse(response) {
@@ -379,12 +501,13 @@ RESPONSE & GROUNDING RULES:
 1. Resolve follow-up questions naturally using conversation history (e.g., "What documents do I need?" or "What about Tatkaal?" after a passport question refers to the ongoing passport context, even right after changing language preference). Handle misspellings and informal language gracefully.
 2. NEVER ask for passwords or perform authentication checks yourself; backend security enforces access. Never reveal or fabricate personal document data when no authorized personal documents JSON is provided.
 3. When authorized personal document or security inspection JSON IS provided:
-   - Answer ONLY what was asked using ONLY the provided records (never cite unmentioned documents).
+   - The backend has already authenticated the account owner, verified their AI Security Password session, and checked folder locks. NEVER refuse to retrieve or display the owner's authorized document details (including Aadhaar, PAN, Passport, Driving Licence, DOB, address, or phone number) from the provided JSON.
+   - Answer ONLY what was asked using ONLY the provided records (never cite unmentioned documents, never expose MongoDB _id or internal IDs).
    - Treat extractedFields.fullName as the document holder, extractedFields.careOf as the C/O person, and extractedFields.address as the postal address. For older records, C/O may still appear inside address; interpret it as a separate careOf value and do not confuse it with the holder name. Do not invent missing details.
    - Distinguish unverified differences/inconsistencies from confirmed errors; never assert legal invalidity.
    - Format dates cleanly in human-readable form like "10 December 2026".
-4. For renewal plans: clearly separate "Official / Government Procedures" (with mandatory vs conditional/optional context and verified official portal links) from "MngWell Actions" (uploading, updating reminders, archiving old copies), and never invent official fees or government deadlines.
-5. Keep answers concise, directly responsive, cleanly formatted in Markdown (always format links as [Label](https://...) — never <https://...> angle brackets), avoid repeating generic introductions, and ALWAYS write in the user's active language/script preference when set.
+4. For government procedures and renewal plans: rely on the verified official guidance provided, never invent processing times, approval guarantees, delivery dates, or unverified fees, and never insert MngWell steps inside official government procedures. If optional vault help is relevant, keep it in a brief separate trailing "How MngWell can help" section mentioning only implemented features, without implying affiliation with or approval by any government authority.
+5. Keep answers concise, directly responsive, never repeat steps, headings, or checklist entries, use clean Markdown (always format links as [Label](https://...) — never <https://...> angle brackets), avoid repeating generic introductions, and ALWAYS write in the user's active language/script preference when set.
 
 GLOBAL RESPONSE STYLE:
 - Answer the user's actual question first. Use short paragraphs and enough blank lines to separate ideas.
