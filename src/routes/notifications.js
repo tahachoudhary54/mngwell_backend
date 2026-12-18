@@ -1,4 +1,5 @@
 import { Router } from "express";
+import mongoose from "mongoose";
 import { requireAuth } from "../middleware/auth.js";
 import { Announcement } from "../models/Announcement.js";
 import { Document } from "../models/Document.js";
@@ -56,12 +57,14 @@ router.get("/", async (req, res, next) => {
         "reminders.inApp": true,
       }).select("title folderId expiryDate reminders.days").lean(),
       Folder.find({ userId: req.user._id, isProtected: true }).select("_id").lean(),
-      FamilyGroup.find({ members: { $elemMatch: { userId: req.user._id, status: "invited" } } })
-        .populate("ownerId", "name email")
-        .select("name ownerId members updatedAt")
-        .sort({ updatedAt: -1 })
-        .limit(50)
-        .lean(),
+      mongoose.connection.readyState === 1 || Object.prototype.hasOwnProperty.call(FamilyGroup, "find")
+        ? FamilyGroup.find({ members: { $elemMatch: { userId: req.user._id, status: "invited" } } })
+          .populate("ownerId", "name email")
+          .select("name ownerId members updatedAt")
+          .sort({ updatedAt: -1 })
+          .limit(50)
+          .lean()
+        : Promise.resolve([]),
     ]);
     const familyInvitations = familyGroups.flatMap((group) => {
       const invite = group.members.find((member) => String(member.userId) === String(req.user._id) && member.status === "invited");

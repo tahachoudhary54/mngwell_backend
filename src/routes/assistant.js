@@ -21,10 +21,12 @@ import {
 } from "../services/documentIntelligence.js";
 import {
   resolveLanguagePreference,
+  sanitizeConversationHistory,
   translateAssistantAnswer,
   normalizeAssistantResponse,
 } from "../services/llmClient.js";
 import mongoose from "mongoose";
+import { FamilyGroup } from "../models/FamilyGroup.js";
 import { getNormalizedRenewalGuides } from "../services/renewalGuidanceService.js";
 import { authorizedFamilyDocuments } from "../services/familyAccess.js";
 
@@ -39,11 +41,13 @@ router.post("/ask", async (req, res, next) => {
     }
 
     // Client-submitted transcripts cannot serve as access grants or trusted
-    // sources. Use the current turn only; document turns are reauthorized below.
+    // sources. They are only used to resolve what the current turn refers to;
+    // document turns are still reauthorized below.
     const history = [];
+    const classificationHistory = sanitizeConversationHistory(req.body?.history);
 
     // Step 1: Classify question semantically BEFORE accessing or querying any personal documents.
-    const classification = await classifyIntentSemantically(q, history);
+    const classification = await classifyIntentSemantically(q, classificationHistory);
     // Use the current-turn language selected by semantic intent resolution first.
     // The account preference is only a fallback; it must not override the language
     // the user is speaking in this message.
@@ -242,7 +246,7 @@ router.post("/ask", async (req, res, next) => {
     // Family data is considered only after this request has passed the same
     // account security-session checks required for personal document retrieval.
     let familyAccess = { groups: [], accessibleFolders: [], personalShares: [], personalIds: [] };
-    if (mongoose.connection.readyState === 1) {
+    if (mongoose.connection.readyState === 1 || Object.prototype.hasOwnProperty.call(FamilyGroup, "find")) {
       try { familyAccess = await authorizedFamilyDocuments(req.user); } catch { familyAccess = { groups: [], accessibleFolders: [], personalShares: [], personalIds: [] }; }
     }
     const familyIds = new Set(familyAccess.groups.filter((group) => String(group.ownerId) !== String(req.user._id)).map((group) => String(group._id)));

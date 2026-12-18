@@ -71,14 +71,32 @@ async function resolveSrvUriViaDoh(srvUri) {
 }
 
 export async function connectDb() {
+  const rawDbName = String(process.env.MONGO_DB_NAME || "mngwell").trim();
+  const allowedDbNames = new Set(["mngwell", "mngwell_test"]);
+  if (!allowedDbNames.has(rawDbName)) {
+    throw new Error(
+      `Unsupported database name "${rawDbName}". Only "mngwell" or "mngwell_test" are allowed.`
+    );
+  }
+  if (process.env.TEST_MODE === "true" && rawDbName !== "mngwell_test") {
+    throw new Error(
+      "TEST_MODE requires MONGO_DB_NAME=mngwell_test. Refusing to connect."
+    );
+  }
+  const dbName = rawDbName;
+  const isTestMode = dbName === "mngwell_test";
+  console.log(
+    `[DB] Mode: ${isTestMode ? "TEST" : "PRODUCTION"} | Database: ${dbName}`
+  );
+
   const uri = process.env.MONGO_URI;
   if (!uri) {
     throw new Error("MONGO_URI is missing in environment variables.");
   }
 
   try {
-    await mongoose.connect(uri, { dbName: "mngwell" });
-    console.log("Connected to MongoDB (db: mngwell)");
+    await mongoose.connect(uri, { dbName });
+    console.log(`[DB] Connected to MongoDB (db: ${dbName})`);
   } catch (err) {
     const isSrvLookupFailure =
       uri.startsWith("mongodb+srv://") &&
@@ -88,9 +106,9 @@ export async function connectDb() {
       throw err;
     }
 
-    console.warn("Direct SRV DNS lookup failed; resolving MongoDB Atlas hosts via DNS-over-HTTPS...");
+    console.warn("[DB] Direct SRV DNS lookup failed; resolving MongoDB Atlas hosts via DNS-over-HTTPS...");
     const standardUri = await resolveSrvUriViaDoh(uri);
-    await mongoose.connect(standardUri, { dbName: "mngwell" });
-    console.log("Connected to MongoDB (db: mngwell)");
+    await mongoose.connect(standardUri, { dbName });
+    console.log(`[DB] Connected to MongoDB (db: ${dbName})`);
   }
 }

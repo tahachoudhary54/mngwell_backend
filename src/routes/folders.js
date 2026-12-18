@@ -64,7 +64,7 @@ router.post("/", async (req, res, next) => {
       return res.status(400).json({ error: "Folder name is required." });
     }
 
-    if (scope === "family") return res.status(400).json({ error: "Create family folders through the Family Group workspace and select member access." });
+    if (scope === "family") return res.status(400).json({ error: "Family folders are a Premium feature. Create them through the Family Group workspace and select member access." });
     const plan = PLANS[req.user.planId] || PLANS.free;
 
     if (plan.folderCountLimit !== null) {

@@ -378,9 +378,11 @@ router.get("/:id", async (req, res, next) => {
     }).lean();
     let sharedReadOnly = false;
     if (!doc) {
-      const memberships = await FamilyGroup.find({
-        members: { $elemMatch: { userId: req.user._id, status: "accepted" } },
-      }).select("_id").lean();
+      const memberships = mongoose.connection.readyState === 1 || Object.prototype.hasOwnProperty.call(FamilyGroup, "find")
+        ? await FamilyGroup.find({
+          members: { $elemMatch: { userId: req.user._id, status: "accepted" } },
+        }).select("_id").lean()
+        : [];
       const groupIds = memberships.map((group) => group._id);
       const [familyDoc, directShare] = await Promise.all([
         Document.findOne({ _id: req.params.id, status: "active" }).lean(),

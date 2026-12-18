@@ -66,6 +66,11 @@ test("Family API enforces Premium, acceptance, selected access, and immediate re
     return group;
   });
   patch(FamilyGroup, "find", () => query(group ? [group] : []));
+  patch(FamilyGroup, "deleteOne", async (where) => {
+    const deletedCount = group && String(group._id) === String(where._id) ? 1 : 0;
+    if (deletedCount) group = null;
+    return { deletedCount };
+  });
   patch(Folder, "find", (where) => query(() => {
     if (where.familyGroupId) {
       const permitted = folder.familyGroupId && String(folder.familyGroupId) === String(where.familyGroupId) &&
@@ -86,12 +91,26 @@ test("Family API enforces Premium, acceptance, selected access, and immediate re
   }));
   patch(Document, "deleteMany", async (where) => { if (String(where.folderId) === String(document.folderId)) documentDeleted = true; return { deletedCount: documentDeleted ? 1 : 0 }; });
   patch(Folder, "deleteOne", async (where) => { if (String(where._id) === String(folder._id)) folderDeleted = true; return { deletedCount: folderDeleted ? 1 : 0 }; });
+  patch(Folder, "deleteMany", async (where) => { if (String(where.familyGroupId) === String(group?._id)) folderDeleted = true; return { deletedCount: folderDeleted ? 1 : 0 }; });
   patch(Folder, "updateMany", async () => ({ modifiedCount: 0 }));
   patch(Document, "findOne", (where) => query(() => documents.find((item) => String(where._id) === String(item._id) && String(where.userId) === String(item.userId) && (!where.status || item.status === where.status)) || null));
   patch(FamilyDocumentShare, "find", (where) => query(() => shares.filter((share) => String(share.familyGroupId) === String(where.familyGroupId))));
   patch(FamilyDocumentShare, "findOneAndUpdate", async (where, update) => {
-    const share = { ...update };
-    shares.push(share);
+    let share = shares.find((item) => String(item.documentId) === String(where.documentId) && String(item.familyGroupId) === String(where.familyGroupId));
+    const inserted = !share;
+    if (!share) {
+      share = { documentId: where.documentId, familyGroupId: where.familyGroupId, sharedWithUserIds: [] };
+      shares.push(share);
+    }
+    if (inserted && update.$setOnInsert) Object.assign(share, update.$setOnInsert);
+    if (update.$set) Object.assign(share, update.$set);
+    const additions = update.$addToSet?.sharedWithUserIds;
+    if (additions) {
+      const values = Array.isArray(additions.$each) ? additions.$each : [additions];
+      for (const value of values) {
+        if (!share.sharedWithUserIds.some((existing) => String(existing) === String(value))) share.sharedWithUserIds.push(value);
+      }
+    }
     return share;
   });
   patch(FamilyDocumentShare, "deleteOne", async (where) => {
@@ -112,7 +131,9 @@ test("Family API enforces Premium, acceptance, selected access, and immediate re
     const ids = new Set((where.documentId?.$in || []).map(String));
     const remaining = shares.filter((share) => !(String(share.familyGroupId) === String(where.familyGroupId) && (where.ownerId
       ? String(share.ownerId) === String(where.ownerId)
-      : ids.has(String(share.documentId)))));
+      : where.documentId?.$in
+        ? ids.has(String(share.documentId))
+        : true)));
     shares.splice(0, shares.length, ...remaining);
     return { deletedCount: before - shares.length };
   });
@@ -213,6 +234,10 @@ test("Family API enforces Premium, acceptance, selected access, and immediate re
     folder.isProtected = true;
     const protectedRead = await call(`/groups/${group._id}/documents`, member);
     assert.equal(protectedRead.data.documents.length, 0, "Adding folder protection suspends family reads");
+    memberFolder.isProtected = true;
+    const protectedShare = await call(`/groups/${group._id}/documents/${memberDocument._id}/share`, member, { method: "POST", body: { shareWithOwner: true } });
+    assert.equal(protectedShare.status, 403, "Documents in password-protected folders cannot be shared");
+    memberFolder.isProtected = false;
     folder.isProtected = false;
     folder.sharedWithUserIds = [];
 
@@ -234,6 +259,14 @@ test("Family API enforces Premium, acceptance, selected access, and immediate re
     const expiredOwnerWrite = await call(`/groups/${group._id}`, owner, { method: "PATCH", body: { name: "Changed after expiry" } });
     assert.equal(expiredOwnerWrite.status, 403, "Expired Premium owner is read-only for group management");
     assert.ok(group, "Subscription expiry preserves group data");
+
+    owner.planId = "premium";
+    owner.planExpiresAt = new Date(Date.now() + 86400000);
+    const deleteGroup = await call(`/groups/${group._id}`, owner, { method: "DELETE" });
+    assert.equal(deleteGroup.status, 200, "Premium owner can delete the family group");
+    assert.equal(deleteGroup.data.deleted, true);
+    assert.equal(group, null, "Group record is removed");
+    assert.ok(documents.some((item) => item._id === memberDocument._id), "Group deletion preserves personal documents in member accounts");
   } finally {
     for (const [model, methods] of original) for (const [key, value] of methods) model[key] = value;
     globalThis.fetch = originalFetch;

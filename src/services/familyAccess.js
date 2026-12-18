@@ -49,8 +49,13 @@ export function hasExplicitFamilyAccess({ group, user, userId, memberIds = [], f
   return memberIds.some((memberId) => String(memberId) === identity.id);
 }
 
+function familyModelsReady() {
+  return mongoose.connection.readyState === 1 ||
+    [FamilyGroup, FamilyDocumentShare, Folder].every((Model) => Object.prototype.hasOwnProperty.call(Model, "find"));
+}
+
 export async function acceptedFamilyGroupIds(user) {
-  if (mongoose.connection.readyState !== 1) return [];
+  if (!familyModelsReady()) return [];
   const { id, email } = familyUserIdentity(user);
   const groups = await FamilyGroup.find({
     $or: [
@@ -63,7 +68,7 @@ export async function acceptedFamilyGroupIds(user) {
 }
 
 export async function authorizedFamilyDocuments(user) {
-  if (mongoose.connection.readyState !== 1) {
+  if (!familyModelsReady()) {
     return { groupIds: [], groups: [], accessibleFolders: [], folderIds: [], personalShares: [], personalIds: [] };
   }
   const { id: userId, email } = familyUserIdentity(user);

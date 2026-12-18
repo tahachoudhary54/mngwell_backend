@@ -883,9 +883,16 @@ describe("documents flow", () => {
     assert.equal((await request(`/api/documents/${doc._id}`, { method: "DELETE", token })).status, 404);
   });
 
-  test("OCR preview endpoint is available without auth and returns empty fields for no content", async () => {
+  test("OCR preview endpoint requires auth and returns empty fields for no content", async () => {
     resetStore();
-    const res = await fetch(`${baseUrl}/api/documents/ocr`, { method: "POST" });
+    const unauthenticated = await fetch(`${baseUrl}/api/documents/ocr`, { method: "POST" });
+    assert.equal(unauthenticated.status, 401);
+
+    const user = seedUser();
+    const res = await fetch(`${baseUrl}/api/documents/ocr`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${signToken(user)}` },
+    });
     const data = await res.json();
     assert.equal(res.status, 200);
     assert.equal(data.docType, "");
@@ -953,7 +960,7 @@ describe("notifications, plans, support and assistant flow", () => {
 
     const guides = await request("/api/plans/renewal-guides");
     assert.equal(guides.status, 200);
-    assert.equal(guides.data.guides.length, 4);
+    assert.equal(guides.data.guides.length, 13);
     for (const guide of guides.data.guides) {
       assert.ok(guide.id && guide.title && guide.officialUrl && guide.steps.length > 0 && guide.lastUpdated);
     }
@@ -1091,7 +1098,7 @@ describe("notifications, plans, support and assistant flow", () => {
     };
     try {
       const result = await generateDocumentIntelligenceResponse({
-        question: "When does my driving licence expire?",
+        question: "Summarize my driving licence",
         documents: [doc],
         folders: [folder],
       });
