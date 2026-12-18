@@ -23,6 +23,7 @@ import {
 } from "../services/consistencyEngine.js";
 import {
   blockIfFolderLocked,
+  blockExpiredFamilyMutation,
   getLockedFolderIds,
 } from "./documents.js";
 
@@ -124,6 +125,7 @@ router.patch("/documents/:id/identity", async (req, res, next) => {
     if (await blockIfFolderLocked(req, res, doc.folderId)) {
       return;
     }
+    if (await blockExpiredFamilyMutation(req, res, doc.folderId)) return;
 
     const normalizedGroup = await resolvePersonAssignment(req.user._id, req.body || {}, doc.identityGroup);
     doc.identityGroup = {
@@ -190,6 +192,7 @@ router.post("/resolutions", async (req, res, next) => {
             : null;
         if (!target) continue;
         if (await blockIfFolderLocked(req, res, target.folderId, lockedIds)) return;
+        if (await blockExpiredFamilyMutation(req, res, target.folderId)) return;
         target.identityGroup = {
           ...await resolvePersonAssignment(req.user._id, update, target.identityGroup),
           updatedAt: new Date(),
@@ -351,6 +354,7 @@ router.post("/documents/:id/correct-ocr", async (req, res, next) => {
     if (await blockIfFolderLocked(req, res, doc.folderId)) {
       return;
     }
+    if (await blockExpiredFamilyMutation(req, res, doc.folderId)) return;
 
     const existingFields = doc.extractedFields?.toObject
       ? doc.extractedFields.toObject()
@@ -418,6 +422,7 @@ router.post("/documents/:id/reupload", upload.single("file"), async (req, res, n
     if (await blockIfFolderLocked(req, res, doc.folderId)) {
       return;
     }
+    if (await blockExpiredFamilyMutation(req, res, doc.folderId)) return;
 
     const body = req.body || {};
     const existingFields = doc.extractedFields?.toObject

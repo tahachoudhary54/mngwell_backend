@@ -21,11 +21,12 @@ import {
 } from "../services/documentIntelligence.js";
 import {
   resolveLanguagePreference,
-  sanitizeConversationHistory,
   translateAssistantAnswer,
   normalizeAssistantResponse,
 } from "../services/llmClient.js";
+import mongoose from "mongoose";
 import { getNormalizedRenewalGuides } from "../services/renewalGuidanceService.js";
+import { authorizedFamilyDocuments } from "../services/familyAccess.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -37,7 +38,9 @@ router.post("/ask", async (req, res, next) => {
       return res.status(400).json({ error: "Please enter a question." });
     }
 
-    const history = sanitizeConversationHistory(req.body?.history);
+    // Client-submitted transcripts cannot serve as access grants or trusted
+    // sources. Use the current turn only; document turns are reauthorized below.
+    const history = [];
 
     // Step 1: Classify question semantically BEFORE accessing or querying any personal documents.
     const classification = await classifyIntentSemantically(q, history);
@@ -176,7 +179,7 @@ router.post("/ask", async (req, res, next) => {
       return res.json(normalizeAssistantResponse(inspectionResult));
     }
 
-    const folders = await Folder.find({ userId: req.user._id })
+    let folders = await Folder.find({ userId: req.user._id })
       .select("name scope isProtected")
       .lean();
     const unlockedFolderIds = extractUnlockedFolderIds(req, req.user);
@@ -232,15 +235,45 @@ router.post("/ask", async (req, res, next) => {
         .map((f) => [String(f._id), f])
     );
 
-    const accessibleDocs = activeDocs.filter(
+    let accessibleDocs = activeDocs.filter(
       (doc) => !lockedFolderMap.has(String(doc.folderId))
     );
 
+    // Family data is considered only after this request has passed the same
+    // account security-session checks required for personal document retrieval.
+    let familyAccess = { groups: [], accessibleFolders: [], personalShares: [], personalIds: [] };
+    if (mongoose.connection.readyState === 1) {
+      try { familyAccess = await authorizedFamilyDocuments(req.user); } catch { familyAccess = { groups: [], accessibleFolders: [], personalShares: [], personalIds: [] }; }
+    }
+    const familyIds = new Set(familyAccess.groups.filter((group) => String(group.ownerId) !== String(req.user._id)).map((group) => String(group._id)));
+    const familyFolderIds = familyAccess.accessibleFolders
+      .filter((folder) => familyIds.has(String(folder.familyGroupId)))
+      .map((folder) => folder._id);
+    const shareByDocId = new Map(familyAccess.personalShares.map((share) => [String(share.documentId), share]));
+    const [familyDocs, familyFolders] = await Promise.all([
+      Document.find({ $or: [{ folderId: { $in: familyFolderIds }, status: "active" }, { _id: { $in: familyAccess.personalIds }, status: "active" }] }).lean(),
+      Folder.find({ _id: { $in: familyFolderIds } }).select("name scope isProtected familyGroupId").lean(),
+    ]);
+    const protectedDirectFolders = await Folder.find({
+      _id: { $in: familyDocs.map((doc) => doc.folderId) },
+      isProtected: true,
+    }).select("_id").lean();
+    const protectedDirectFolderIds = new Set(protectedDirectFolders.map((folder) => String(folder._id)));
+    const grantedFamilyDocs = familyDocs.filter((doc) => {
+      const familyFolder = familyAccess.accessibleFolders.find((folder) => String(folder._id) === String(doc.folderId));
+      if (familyFolder) return familyIds.has(String(familyFolder.familyGroupId)) && !familyFolder.isProtected;
+      const share = shareByDocId.get(String(doc._id));
+      return Boolean(share && familyIds.has(String(share.familyGroupId)) && !protectedDirectFolderIds.has(String(doc.folderId)));
+    });
+    const combinedDocs = new Map([...accessibleDocs, ...grantedFamilyDocs].map((doc) => [String(doc._id), doc]));
+    accessibleDocs = [...combinedDocs.values()];
+    folders = [...folders, ...familyFolders];
+
     if (lockedFolderMap.size > 0) {
-      const potentialLockedMatches = retrieveRelevantDocuments(q, activeDocs, folders, history, classification).filter(
+      const potentialLockedMatches = retrieveRelevantDocuments(q, activeDocs, folders, [], classification).filter(
         (doc) => lockedFolderMap.has(String(doc.folderId))
       );
-      const accessibleMatches = retrieveRelevantDocuments(q, accessibleDocs, folders, history, classification);
+      const accessibleMatches = retrieveRelevantDocuments(q, accessibleDocs, folders, [], classification);
 
       if (
         potentialLockedMatches.length > 0 &&
@@ -301,7 +334,9 @@ router.post("/ask", async (req, res, next) => {
       documents: accessibleDocs,
       folders,
       renewalGuides: guides,
-      history,
+      // A caller-supplied conversation transcript is not an authorization grant.
+      // Document answers are grounded only in records authorized on this request.
+      history: [],
       preferredLanguage: req.user.preferences?.language || "en",
       intentResolution: classification,
     });

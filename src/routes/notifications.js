@@ -3,6 +3,7 @@ import { requireAuth } from "../middleware/auth.js";
 import { Announcement } from "../models/Announcement.js";
 import { Document } from "../models/Document.js";
 import { Folder } from "../models/Folder.js";
+import { FamilyGroup } from "../models/FamilyGroup.js";
 import { extractUnlockedFolderIds } from "../services/securityService.js";
 
 const router = Router();
@@ -39,7 +40,7 @@ function reminderDate(expiryDate, scheduledDay) {
 
 router.get("/", async (req, res, next) => {
   try {
-    const [announcements, docs, protectedFolders] = await Promise.all([
+    const [announcements, docs, protectedFolders, familyGroups] = await Promise.all([
       Announcement.find({
         $or: [
           { audience: "all" },
@@ -55,7 +56,24 @@ router.get("/", async (req, res, next) => {
         "reminders.inApp": true,
       }).select("title folderId expiryDate reminders.days").lean(),
       Folder.find({ userId: req.user._id, isProtected: true }).select("_id").lean(),
+      FamilyGroup.find({ members: { $elemMatch: { userId: req.user._id, status: "invited" } } })
+        .populate("ownerId", "name email")
+        .select("name ownerId members updatedAt")
+        .sort({ updatedAt: -1 })
+        .limit(50)
+        .lean(),
     ]);
+    const familyInvitations = familyGroups.flatMap((group) => {
+      const invite = group.members.find((member) => String(member.userId) === String(req.user._id) && member.status === "invited");
+      if (!invite || (invite.expiresAt && new Date(invite.expiresAt) <= new Date())) return [];
+      return [{
+        id: String(group._id),
+        groupName: group.name,
+        inviterName: group.ownerId?.name || "A MngWell member",
+        invitedAt: invite.invitedAt,
+        expiresAt: invite.expiresAt,
+      }];
+    });
     const unlockedIds = extractUnlockedFolderIds(req, req.user);
     const lockedFolderIds = new Set(
       protectedFolders
@@ -80,7 +98,7 @@ router.get("/", async (req, res, next) => {
         scheduledFor: reminderDate(doc.expiryDate, scheduledDay),
       }];
     }).sort((a, b) => b.scheduledFor.localeCompare(a.scheduledFor));
-    return res.json({ announcements, expiryReminders });
+    return res.json({ announcements, expiryReminders, familyInvitations });
   } catch (err) { return next(err); }
 });
 
